@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.17] - 2026-11-29
+
+- Limit automatic recall queries to the first 256 Unicode code points. The message sent to the model and captured to the thread remains intact.
+
+## [0.7.16] - 2026-11-26
+
+- Update Bridge host/session notice adapters and shared local-cache consumer support. Actual notification availability depends on the host hook and a compatible CLI; native sessions and idle wakeup are unchanged.
+
 ## [0.7.15] - 2026-11-24
 
 - Add an opt-in model-facing reminder to check the approved Nowledge Bridge Agent mailbox.
