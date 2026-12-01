@@ -463,8 +463,10 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             const codexUrl = url.replace(URL_PATHS.RESPONSES, URL_PATHS.CODEX_RESPONSES);
             logger.debug(`Rewriting URL: ${url} -> ${codexUrl}`);
 
-            // Step 4: Transform request body (matching opencode-openai-codex-auth exactly)
-            let body = init?.body;
+            // Step 4: Transform request body (matching opencode-openai-codex-auth exactly).
+            // The Go bridge passes JSON as bytes; the Node SDK passes it as a string.
+            const requestBody = init?.body;
+            let body = requestBody instanceof Uint8Array ? new TextDecoder().decode(requestBody) : requestBody;
             let isStreaming = true; // Default to streaming
             let promptCacheKey: string | undefined; // For prompt caching headers
 
@@ -484,7 +486,9 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                     // catalog; the suffix-strip fallback in getBaseModelId still
                     // covers the (now unlikely) unhydrated case.
                     await ensureCatalogHydrated();
-                    const originalModel = parsed.model || '';
+                    const originalModel = typeof parsed.model === 'string'
+                        ? parsed.model.replace(/^(?:plugin:)?openai-codex-auth:openai-codex:/, '')
+                        : '';
                     const normalizedModel = getBaseModelId(originalModel);
 
                     // Reasoning-effort resolution.
