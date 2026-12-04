@@ -1,0 +1,54 @@
+name: Sync Nowledge Mem
+
+# Nowledge ships its Alma plugin from nowledge-co/community. Copy each new
+# version here so the marketplace offers it the same day.
+on:
+  schedule:
+    - cron: "23 */4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-nowledge-mem
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch upstream plugin
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/nowledge-co/community.git "$RUNNER_TEMP/up"
+          git -C "$RUNNER_TEMP/up" sparse-checkout set nowledge-mem-alma-plugin
+          echo "UPSTREAM_SHA=$(git -C "$RUNNER_TEMP/up" rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Sync
+        run: node scripts/sync-nowledge-mem.mjs "$RUNNER_TEMP/up/nowledge-mem-alma-plugin"
+
+      - name: Check
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "CHANGED=0" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "CHANGED=1" >> "$GITHUB_ENV"
+          node scripts/lint-versions.mjs
+          (cd plugins/nowledge-mem && npm test)
+
+      - name: Commit
+        if: env.CHANGED == '1'
+        run: |
+          v=$(node -p "require('./plugins/nowledge-mem/manifest.json').version")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add plugins/nowledge-mem registry.json
+          git commit -m "chore(nowledge-mem): sync $v from nowledge-co/community@$UPSTREAM_SHA"
+          git push
