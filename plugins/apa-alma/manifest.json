@@ -1,0 +1,256 @@
+{
+  "id": "apa-alma",
+  "name": "APA for Alma",
+  "version": "0.1.0",
+  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, tool/subagent receipts, headless-run marking, read/edit/full access gating, and opt-in wake delivery.",
+  "author": {
+    "name": "xiaohei-info",
+    "url": "https://github.com/xiaohei-info/awesome-personal-agent"
+  },
+  "main": "main.mjs",
+  "engines": {
+    "alma": ">=0.1.0",
+    "node": ">=20.0.0"
+  },
+  "type": "composite",
+  "permissions": [
+    "tools:register",
+    "chat:read",
+    "chat:write",
+    "notifications",
+    "settings:read",
+    "shell:execute",
+    "filesystem:read",
+    "filesystem:write",
+    "network:fetch",
+    "network:localhost"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "tools": [
+      {
+        "id": "apa_read_file",
+        "name": "Read File",
+        "description": "Read a text file or materials file under the run or working directory with byte-level paging."
+      },
+      {
+        "id": "apa_list_dir",
+        "name": "List Directory",
+        "description": "List entries in a directory under the run directory or working directory."
+      },
+      {
+        "id": "apa_material_commit",
+        "name": "Commit Material",
+        "description": "Commit a draft material or revision as a pending revision for owner confirmation."
+      },
+      {
+        "id": "apa_proposals_apply",
+        "name": "Apply Proposals",
+        "description": "Handle proposed items in bulk on the owner's behalf."
+      },
+      {
+        "id": "apa_delegate",
+        "name": "Delegate Item",
+        "description": "Create a child item and put the parent in waiting, optionally starting an APA executor."
+      },
+      {
+        "id": "apa_dispatch",
+        "name": "Record Dispatch",
+        "description": "Add, update, attach, or untrack a delegation dispatch record."
+      },
+      {
+        "id": "apa_item_history",
+        "name": "Item History",
+        "description": "Read an item with its earlier dispatches and Alma resume hints."
+      },
+      {
+        "id": "apa_declare_headless",
+        "name": "Declare Headless Runner",
+        "description": "Submit this host's headless-run declaration to the APA ledger."
+      },
+      {
+        "id": "apa_decide",
+        "name": "Decide",
+        "description": "Answer a decision request on an item on the owner's behalf."
+      },
+      {
+        "id": "apa_accept",
+        "name": "Accept Proposal",
+        "description": "Accept a proposed item on the owner's behalf."
+      },
+      {
+        "id": "apa_dismiss",
+        "name": "Dismiss Proposal",
+        "description": "Dismiss a proposed item on the owner's behalf."
+      },
+      {
+        "id": "apa_item_transition",
+        "name": "Transition Item",
+        "description": "Move an item to another phase with a recorded reason."
+      },
+      {
+        "id": "apa_reminder_list",
+        "name": "List Reminders",
+        "description": "List unread reminders for the owner with linked item states."
+      },
+      {
+        "id": "apa_reminder_read",
+        "name": "Mark Reminder Read",
+        "description": "Mark a reminder as read on the owner's behalf when its task is done."
+      },
+      {
+        "id": "apa_propose",
+        "name": "Propose Item",
+        "description": "Suggest a new proposed item for the owner."
+      },
+      {
+        "id": "apa_ask",
+        "name": "Ask Decision",
+        "description": "Ask the owner for a decision on an item."
+      },
+      {
+        "id": "apa_executors",
+        "name": "List Executors",
+        "description": "List the executors allowed in a project."
+      },
+      {
+        "id": "apa_report",
+        "name": "Report Result",
+        "description": "Report a run or child item outcome with evidence."
+      },
+      {
+        "id": "apa_item_update",
+        "name": "Update Item",
+        "description": "Update fields on an item, such as writing results into spec."
+      },
+      {
+        "id": "apa_attach",
+        "name": "Attach Proposal",
+        "description": "Attach a proposed item to an existing item on the owner's behalf."
+      },
+      {
+        "id": "apa_item_list",
+        "name": "List Items",
+        "description": "List items with filters and cursor pagination."
+      },
+      {
+        "id": "apa_item_show",
+        "name": "Show Item",
+        "description": "Show one item's details, body, and recent comments or messages."
+      },
+      {
+        "id": "apa_item_thread",
+        "name": "Read Item Thread",
+        "description": "Read an item's discussion thread including comments, decisions, and dispatches."
+      },
+      {
+        "id": "apa_project_list",
+        "name": "List Projects",
+        "description": "List projects in the APA ledger."
+      },
+      {
+        "id": "apa_project_show",
+        "name": "Show Project",
+        "description": "Show a project with repos, allowed executors, item counts, and guideline."
+      },
+      {
+        "id": "apa_material_list",
+        "name": "List Materials",
+        "description": "List materials, optionally filtered by project."
+      },
+      {
+        "id": "apa_material_show",
+        "name": "Show Material",
+        "description": "Read a material such as a project guideline with pagination."
+      },
+      {
+        "id": "apa_source_event",
+        "name": "Read Source Event",
+        "description": "Read a source event and its original content."
+      },
+      {
+        "id": "apa_search",
+        "name": "Search Ledger",
+        "description": "Search across items, materials, projects, and source events."
+      },
+      {
+        "id": "apa_item_comment",
+        "name": "Comment on Item",
+        "description": "Post a comment on an item or reply and optionally @mention executors."
+      },
+      {
+        "id": "apa_source_propose",
+        "name": "Propose from Source",
+        "description": "Turn a source event into a proposal or merge it into an existing proposal."
+      },
+      {
+        "id": "apa_source_ignore",
+        "name": "Ignore Source Event",
+        "description": "Ignore a source event with a required reason."
+      },
+      {
+        "id": "apa_source_remind",
+        "name": "Remind Source Event",
+        "description": "Record a source event as mentioned to the user without creating a proposal."
+      },
+      {
+        "id": "apa_source_attach",
+        "name": "Attach Source Event",
+        "description": "Attach a source event to an existing open item."
+      }
+    ],
+    "configuration": {
+      "title": "APA for Alma",
+      "properties": {
+        "agentName": {
+          "type": "string",
+          "default": "alma",
+          "description": "Name of Alma's APA key: every plugin call runs `apa --as <agentName>`, using the key saved by `apa login --as <agentName>`."
+        },
+        "apaBin": {
+          "type": "string",
+          "default": "apa",
+          "description": "The apa executable; leave as apa to take it from Alma's PATH."
+        },
+        "standingInUserMd": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep APA's standing instructions in a managed block of USER.md, which Alma puts into the system prompt. Off: remove the block and prepend them to each thread's first message."
+        },
+        "reinjectAfterCompaction": {
+          "type": "boolean",
+          "default": true,
+          "description": "Inject the full APA workbench again after Alma compacts a thread (detected through Alma's compaction-archive directory)."
+        },
+        "wakeMode": {
+          "type": "string",
+          "enum": [
+            "choose",
+            "thread",
+            "inbound",
+            "off"
+          ],
+          "default": "choose",
+          "description": "How APA wakes and proactive notices reach Alma. You must pick one: thread (recommended) sends the full text straight to the main thread in wakeThreadId; inbound goes through Alma's personal inbound, where its triage model may keep only a one-line summary and the main session never sees the text; off turns pushes off. Left at choose, nothing is delivered and the plugin says so."
+        },
+        "wakeThreadId": {
+          "type": "string",
+          "default": "<主会话线程ID>",
+          "description": "Thread ID of Alma's main conversation, used when wakeMode is thread. Replace the placeholder."
+        },
+        "preferDelegate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Add guidance to prefer apa delegate --start over alma herdr for coding work (no tool call is blocked)."
+        },
+        "modelChoices": {
+          "type": "string",
+          "default": "",
+          "description": "Comma-separated model choices to declare for runs (provider:model). Empty: the enabled models of Alma's enabled providers."
+        }
+      }
+    }
+  }
+}

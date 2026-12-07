@@ -1,0 +1,37 @@
+{
+  "harness": "alma",
+  "name": {"zh": "Alma", "en": "Alma"},
+  "headless": {
+    "command": ["alma-headless-run", "--run-dir", "{run_dir}", "--run-id", "{run_id}", "--prompt", "{prompt}"],
+    "final_text": "$.text",
+    "usage": {
+      "file": "usage.json",
+      "input": "$.input_tokens",
+      "output": "$.output_tokens",
+      "cache_read": "$.cache_read_tokens",
+      "cache_write": "$.cache_write_tokens",
+      "model": "$.model"
+    },
+    "session": {"extract": "$.session_id"},
+    "resume": ["--resume", "{session_id}"],
+    "cancel": {
+      "command": ["alma-headless-run", "--cancel", "--session", "{session_id}"]
+    },
+    "access": {
+      "read": ["--access", "read"],
+      "edit": ["--access", "edit"],
+      "full": ["--access", "full"]
+    },
+    "no_persona": ["--no-persona"],
+    "effort": ["--effort", "{effort}"],
+    "tools": {
+      "read": [{"zh": "APA", "en": "APA"}],
+      "edit": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}],
+      "full": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}]
+    },
+    "tool_notes": {"full": {"zh": "不再逐项问你", "en": "Stops asking you each time"}},
+    "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75]},
+    "exit_output": {"session_missing": ["Thread not found", "session_missing"]}
+  },
+  "main_session": {}
+}
