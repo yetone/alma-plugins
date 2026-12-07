@@ -43,7 +43,16 @@ interface StorageData {
 
 const STORAGE_KEY = 'toolMonitorStats';
 const STORAGE_VERSION = 2; // Bump version for new storage format
-const MAX_RECENT = 100;
+const MAX_RECENT = 20;
+// Stats are kept for the threads used most recently only. Kept for every
+// thread ever seen, with 100 recent executions and their full error text
+// each, the stored file grew to megabytes and was rewritten after every
+// tool call (Discord: 顺子).
+const MAX_THREADS = 200;
+const MAX_ERROR_CHARS = 300;
+
+const clip = (text: string | undefined): string | undefined =>
+    text && text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS)}…` : text;
 
 export async function activate(context: PluginContext): Promise<PluginActivation> {
     const { logger, events, ui, commands, settings, storage, chat } = context;
@@ -64,6 +73,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 threadStatsMap = data.threadStats;
                 loadedHistoricalThreads = new Set(data.loadedHistoricalThreads || []);
                 logger.info(`Loaded stats for ${Object.keys(threadStatsMap).length} threads from storage`);
+                if (prune()) await saveToStorage();
             } else if (data) {
                 // Handle migration from old version - reset and reload
                 logger.info('Storage version mismatch, resetting...');
@@ -75,9 +85,59 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         }
     };
 
+    const lastActivity = (stats: ThreadStats): number => {
+        let last = 0;
+        for (const t of Object.values(stats.toolStats)) last = Math.max(last, t.lastCall ?? 0);
+        for (const e of stats.recentExecutions) last = Math.max(last, e.timestamp);
+        return last;
+    };
+
+    // Drop the least recently used threads past MAX_THREADS and clip what a
+    // thread keeps. Their ids stay in loadedHistoricalThreads, so history is
+    // not scanned again for them.
+    const prune = (): boolean => {
+        let changed = false;
+        for (const stats of Object.values(threadStatsMap)) {
+            if (stats.recentExecutions.length > MAX_RECENT) {
+                stats.recentExecutions = stats.recentExecutions.slice(-MAX_RECENT);
+                changed = true;
+            }
+            for (const e of stats.recentExecutions) {
+                const error = clip(e.error);
+                if (error !== e.error) {
+                    e.error = error;
+                    changed = true;
+                }
+            }
+            for (const t of Object.values(stats.toolStats)) {
+                const error = clip(t.lastError);
+                if (error !== t.lastError) {
+                    t.lastError = error;
+                    changed = true;
+                }
+            }
+        }
+        const ids = Object.keys(threadStatsMap);
+        if (ids.length > MAX_THREADS) {
+            const keep = new Set(
+                ids
+                    .filter((id) => id !== currentThreadId)
+                    .map((id) => [id, lastActivity(threadStatsMap[id])] as const)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, MAX_THREADS - 1)
+                    .map(([id]) => id),
+            );
+            if (currentThreadId) keep.add(currentThreadId);
+            for (const id of ids) if (!keep.has(id)) delete threadStatsMap[id];
+            changed = true;
+        }
+        return changed;
+    };
+
     // Save stats to storage
     const saveToStorage = async (): Promise<void> => {
         try {
+            prune();
             const data: StorageData = {
                 threadStats: threadStatsMap,
                 loadedHistoricalThreads: Array.from(loadedHistoricalThreads),
@@ -397,7 +457,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         stats.failures++;
         stats.totalTime += input.duration;
         stats.lastCall = Date.now();
-        stats.lastError = input.error.message;
+        stats.lastError = clip(input.error.message);
 
         // Record execution
         threadStats.recentExecutions.push({
@@ -405,7 +465,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             timestamp: Date.now(),
             duration: input.duration,
             success: false,
-            error: input.error.message,
+            error: clip(input.error.message),
             threadId,
         });
 
