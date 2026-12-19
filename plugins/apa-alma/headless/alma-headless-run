@@ -1,0 +1,432 @@
+#!/usr/bin/env node
+/**
+ * alma-headless-run — Thin headless runner bridging APA's headless contract to
+ * Alma's local REST/WebSocket server (default http://127.0.0.1:23001).
+ *
+ * Capabilities:
+ * - Creates a fresh headless Alma thread (`POST /api/threads` with `headless: true`)
+ *   or resumes an existing thread (`--resume <threadId>`).
+ * - Marks the thread as a headless APA run (run id, run dir, working directory = this
+ *   process's cwd, `access` tier `read|edit|full`) before sending the prompt so Alma's
+ *   `apa-alma` plugin applies read/edit/full tool gating, confines its read-only file
+ *   tools and does not capture the thread; removes the mark on exit. No credential:
+ *   the run writes with Alma's own APA key.
+ * - Sends the prompt (`POST /api/threads/:id/send`) and polls
+ *   `GET /api/threads/:id/run-status?reply=1&ignoreShells=1` until completion.
+ * - Writes `<run_dir>/usage.json` if not already written by `chat.message.didReceive`
+ *   (reading token usage from thread messages as fallback).
+ * - Emits one structured JSON terminal line on stdout:
+ *   `{"type":"result","session_id":"...","text":"...","status":"done","exit_code":0}`
+ * - Supports `--cancel --session <id>` and SIGTERM/SIGINT/timeout cancellation by
+ *   sending `{type:"stop_generation", data:{threadId}}` over Alma's WebSocket.
+ *
+ * Exit codes (declared in declaration.json):
+ *   0  - ok
+ *   1  - general execution / model error
+ *   2  - session_missing (thread not found on --resume)
+ *   4  - gone
+ *   75 - unreachable (Alma server unreachable or timed out)
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { bindThread, unbindThread } from "../lib/headless.mjs";
+
+const EXIT_OK = 0;
+const EXIT_ERROR = 1;
+const EXIT_SESSION_MISSING = 2;
+const EXIT_UNREACHABLE = 75;
+
+function parseArgs(argv) {
+  const opts = {
+    prompt: "",
+    resume: "",
+    access: "read",
+    effort: "",
+    model: "",
+    runDir: "",
+    runId: "",
+    noPersona: false,
+    cancel: false,
+    session: "",
+    timeoutMs: Number(process.env.ALMA_HEADLESS_TIMEOUT_MS || 0) || 1800_000,
+    pollIntervalMs: Number(process.env.ALMA_HEADLESS_POLL_MS || 0) || 500,
+    apiUrl: (process.env.ALMA_API_URL || "http://127.0.0.1:23001").replace(/\/+$/, ""),
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`missing value for ${arg}`);
+      i += 1;
+      return argv[i];
+    };
+    switch (arg) {
+      case "--prompt":
+      case "-p":
+        opts.prompt = next();
+        break;
+      case "--resume":
+        opts.resume = next();
+        break;
+      case "--access":
+        opts.access = next();
+        break;
+      case "--effort":
+        opts.effort = next();
+        break;
+      case "--model":
+        opts.model = next();
+        break;
+      case "--run-dir":
+        opts.runDir = next();
+        break;
+      case "--run-id":
+        opts.runId = next();
+        break;
+      case "--no-persona":
+        opts.noPersona = true;
+        break;
+      case "--cancel":
+        opts.cancel = true;
+        break;
+      case "--session":
+        opts.session = next();
+        break;
+      case "--timeout-ms":
+        opts.timeoutMs = Number(next()) || opts.timeoutMs;
+        break;
+      case "--poll-ms":
+        opts.pollIntervalMs = Math.max(50, Number(next()) || opts.pollIntervalMs);
+        break;
+      case "--api-url":
+        opts.apiUrl = next().replace(/\/+$/, "");
+        break;
+      default:
+        if (!arg.startsWith("-") && !opts.prompt) {
+          opts.prompt = arg;
+        }
+        break;
+    }
+  }
+  return opts;
+}
+
+async function apiJson(apiUrl, method, apiPath, body) {
+  let resp;
+  try {
+    resp = await fetch(`${apiUrl}${apiPath}`, {
+      method,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    const e = new Error(`Alma server unreachable at ${apiUrl}: ${err.message}`);
+    e.code = "UNREACHABLE";
+    throw e;
+  }
+  const raw = await resp.text();
+  let json = null;
+  if (raw) {
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      json = { raw };
+    }
+  }
+  return { status: resp.status, ok: resp.ok, json, raw };
+}
+
+async function sendWsStop(apiUrl, threadId) {
+  if (!threadId || typeof WebSocket === "undefined") return false;
+  const wsUrl = apiUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {}
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 3000);
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      clearTimeout(timer);
+      resolve(false);
+      return;
+    }
+    ws.addEventListener("open", () => {
+      try {
+        ws.send(JSON.stringify({ type: "stop_generation", data: { threadId } }));
+      } catch {}
+      setTimeout(() => finish(true), 150);
+    });
+    ws.addEventListener("error", () => finish(false));
+  });
+}
+
+function writeFallbackUsage(runDir, messages, model) {
+  if (!runDir) return;
+  const usagePath = path.join(runDir, "usage.json");
+  if (fs.existsSync(usagePath)) return; // Already recorded by chat.message.didReceive
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let resolvedModel = model || "";
+
+  if (Array.isArray(messages)) {
+    for (const msg of messages) {
+      const u = msg?.metadata?.usage || msg?.usage;
+      if (!u || typeof u !== "object") continue;
+      inputTokens += Number(u.promptTokens ?? u.inputTokens ?? u.input_tokens ?? 0) || 0;
+      outputTokens += Number(u.completionTokens ?? u.outputTokens ?? u.output_tokens ?? 0) || 0;
+      cacheReadTokens += Number(u.cachedInputTokens ?? u.cacheReadTokens ?? u.cache_read_tokens ?? 0) || 0;
+      cacheWriteTokens += Number(u.cacheWriteInputTokens ?? u.cacheWriteTokens ?? u.cache_write_tokens ?? 0) || 0;
+      if (msg.model) resolvedModel = String(msg.model);
+    }
+  }
+
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(
+    usagePath,
+    JSON.stringify(
+      {
+        input_tokens: inputTokens,
+        output_tokens: outputTokens,
+        cache_read_tokens: cacheReadTokens,
+        cache_write_tokens: cacheWriteTokens,
+        ...(resolvedModel ? { model: resolvedModel } : {}),
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
+}
+
+function emitResult(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+
+  // Cancel mode: stop active generation on an existing thread
+  if (opts.cancel) {
+    const targetThread = opts.session || opts.resume;
+    if (!targetThread) {
+      process.stderr.write("alma-headless-run: --cancel requires --session <threadId>\n");
+      process.exit(EXIT_ERROR);
+    }
+    await sendWsStop(opts.apiUrl, targetThread);
+    unbindThread(targetThread);
+    emitResult({ type: "result", session_id: targetThread, status: "cancelled", exit_code: EXIT_OK });
+    process.exit(EXIT_OK);
+  }
+
+  if (!opts.prompt) {
+    process.stderr.write("alma-headless-run: --prompt <text> is required\n");
+    process.exit(EXIT_ERROR);
+  }
+
+  const runDir = opts.runDir;
+
+  let threadId = opts.resume;
+  let bound = false;
+  let cancelled = false;
+
+  const handleSignal = async (sig) => {
+    if (cancelled) return;
+    cancelled = true;
+    process.stderr.write(`alma-headless-run: received ${sig}, stopping thread ${threadId || "(none)"}\n`);
+    if (threadId) {
+      await sendWsStop(opts.apiUrl, threadId);
+      if (bound) unbindThread(threadId);
+    }
+    process.exit(EXIT_ERROR);
+  };
+  process.on("SIGTERM", () => void handleSignal("SIGTERM"));
+  process.on("SIGINT", () => void handleSignal("SIGINT"));
+
+  try {
+    if (threadId) {
+      const check = await apiJson(opts.apiUrl, "GET", `/api/threads/${encodeURIComponent(threadId)}`);
+      if (check.status === 404) {
+        process.stderr.write(`Error: Thread not found: ${threadId} (session_missing)\n`);
+        emitResult({
+          type: "result",
+          session_id: threadId,
+          text: "",
+          status: "session_missing",
+          error: "Thread not found",
+          exit_code: EXIT_SESSION_MISSING,
+        });
+        process.exitCode = EXIT_SESSION_MISSING;
+        return;
+      }
+      if (!check.ok) {
+        throw new Error(`GET /api/threads/${threadId} failed (${check.status}): ${check.raw}`);
+      }
+    } else {
+      const createBody = {
+        title: `APA run ${opts.runId || Date.now()}`,
+        noProject: true,
+        headless: true,
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(opts.effort ? { reasoningEffort: opts.effort } : {}),
+      };
+      const created = await apiJson(opts.apiUrl, "POST", "/api/threads", createBody);
+      if (!created.ok || !created.json?.id) {
+        throw new Error(`POST /api/threads failed (${created.status}): ${created.raw}`);
+      }
+      threadId = String(created.json.id);
+    }
+
+    // Mark the thread (run id, directories, access tier) BEFORE sending the prompt
+    bindThread(threadId, {
+      runId: opts.runId,
+      runDir,
+      workDir: process.cwd(),
+      accessTier: opts.access,
+    });
+    bound = true;
+
+    const sendBody = {
+      text: opts.prompt,
+      ...(opts.model ? { model: opts.model } : {}),
+    };
+    const sent = await apiJson(opts.apiUrl, "POST", `/api/threads/${encodeURIComponent(threadId)}/send`, sendBody);
+    if (sent.status === 404) {
+      process.stderr.write(`Error: Thread not found: ${threadId} (session_missing)\n`);
+      emitResult({
+        type: "result",
+        session_id: threadId,
+        text: "",
+        status: "session_missing",
+        error: "Thread not found",
+        exit_code: EXIT_SESSION_MISSING,
+      });
+      process.exitCode = EXIT_SESSION_MISSING;
+      return;
+    }
+    if (!sent.ok) {
+      throw new Error(`POST /api/threads/${threadId}/send failed (${sent.status}): ${sent.raw}`);
+    }
+
+    const usedModel = sent.json?.model || opts.model || "";
+    const deadline = Date.now() + opts.timeoutMs;
+    let idleReads = 0;
+    let finalStatus = null;
+
+    while (!cancelled) {
+      if (Date.now() > deadline) {
+        await sendWsStop(opts.apiUrl, threadId);
+        process.stderr.write(`alma-headless-run: timed out after ${opts.timeoutMs}ms\n`);
+        emitResult({
+          type: "result",
+          session_id: threadId,
+          text: "",
+          status: "timeout",
+          error: `timed out after ${opts.timeoutMs}ms`,
+          exit_code: EXIT_UNREACHABLE,
+        });
+        process.exitCode = EXIT_UNREACHABLE;
+        return;
+      }
+
+      const st = await apiJson(
+        opts.apiUrl,
+        "GET",
+        `/api/threads/${encodeURIComponent(threadId)}/run-status?reply=1&ignoreShells=1`,
+      );
+      if (st.status === 404) {
+        process.stderr.write(`Error: Thread not found during wait: ${threadId} (session_missing)\n`);
+        emitResult({
+          type: "result",
+          session_id: threadId,
+          text: "",
+          status: "session_missing",
+          error: "Thread not found",
+          exit_code: EXIT_SESSION_MISSING,
+        });
+        process.exitCode = EXIT_SESSION_MISSING;
+        return;
+      }
+      if (st.ok && st.json) {
+        if (!st.json.busy) {
+          idleReads += 1;
+          if (idleReads >= 2 || st.json.state === "done" || st.json.state === "error" || st.json.state === "stopped") {
+            finalStatus = st.json;
+            break;
+          }
+        } else {
+          idleReads = 0;
+        }
+      }
+      await sleep(opts.pollIntervalMs);
+    }
+
+    if (runDir) {
+      try {
+        const msgs = await apiJson(opts.apiUrl, "GET", `/api/threads/${encodeURIComponent(threadId)}/messages`);
+        writeFallbackUsage(runDir, Array.isArray(msgs.json) ? msgs.json : msgs.json?.messages, usedModel);
+      } catch {
+        writeFallbackUsage(runDir, [], usedModel);
+      }
+    }
+
+    const replyText =
+      typeof finalStatus?.reply === "string"
+        ? finalStatus.reply
+        : typeof finalStatus?.reply?.text === "string"
+          ? finalStatus.reply.text
+          : "";
+    const state = finalStatus?.state || "done";
+    const ok = state === "done" || state === "idle";
+    const exitCode = ok ? EXIT_OK : EXIT_ERROR;
+
+    if (!ok && finalStatus?.error) {
+      process.stderr.write(`${finalStatus.error}\n`);
+    }
+
+    emitResult({
+      type: "result",
+      session_id: threadId,
+      text: replyText,
+      status: state,
+      ...(finalStatus?.error ? { error: finalStatus.error } : {}),
+      exit_code: exitCode,
+    });
+    process.exitCode = exitCode;
+  } catch (err) {
+    const code = err?.code === "UNREACHABLE" ? EXIT_UNREACHABLE : EXIT_ERROR;
+    process.stderr.write(`${err?.message || err}\n`);
+    emitResult({
+      type: "result",
+      session_id: threadId || "",
+      text: "",
+      status: code === EXIT_UNREACHABLE ? "unreachable" : "error",
+      error: String(err?.message || err),
+      exit_code: code,
+    });
+    process.exitCode = code;
+  } finally {
+    if (bound && threadId) {
+      try {
+        unbindThread(threadId);
+      } catch {}
+    }
+  }
+}
+
+main();

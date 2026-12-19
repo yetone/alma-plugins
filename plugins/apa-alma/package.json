@@ -1,0 +1,24 @@
+{
+  "name": "apa-alma",
+  "version": "0.1.0",
+  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, tool/subagent receipts, headless-run marking, read/edit/full access gating, and opt-in wake delivery.",
+  "type": "module",
+  "main": "main.mjs",
+  "license": "MIT",
+  "author": {
+    "name": "xiaohei-info",
+    "url": "https://github.com/xiaohei-info/awesome-personal-agent"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xiaohei-info/awesome-personal-agent.git",
+    "directory": "plugins/alma"
+  },
+  "homepage": "https://github.com/xiaohei-info/awesome-personal-agent/tree/main/plugins/alma",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
