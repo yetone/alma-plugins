@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-23T09:07:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,23 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "magpie-status",
+            "name": "Magpie Status",
+            "version": "1.4.0",
+            "description": "Status bar: Magpie provider quotas (multi-provider, balance-only supported), live TPS, thread token usage & cost, tool permission toggle. Requires a local Magpie service (http://127.0.0.1:3425).",
+            "author": {
+                "name": "bilibili",
+                "url": "https://github.com/Code-suphub"
+            },
+            "type": ["ui"],
+            "tags": ["magpie", "quota", "status-bar", "tokens", "cost", "tps", "permissions"],
+            "repository": "https://github.com/Code-suphub/code-alma-plugins",
+            "path": "plugins/magpie-status",
             "downloads": 0,
             "rating": 0,
             "featured": false
