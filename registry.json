@@ -158,14 +158,14 @@
         {
             "id": "magpie-status",
             "name": "Magpie Status",
-            "version": "1.4.0",
-            "description": "Status bar: Magpie provider quotas (multi-provider, balance-only supported), live TPS, thread token usage & cost, tool permission toggle. Requires a local Magpie service (http://127.0.0.1:3425).",
+            "version": "1.5.0",
+            "description": "Status bar for Magpie: TPS, thread usage & cost, color context-composition grid (tools/skills/MCP), provider quotas with per-provider windows, permission toggle — plus a tabbed settings panel (额度 / 展示 / 权限 / 用量). Requires a local Magpie service (http://127.0.0.1:3425).",
             "author": {
                 "name": "bilibili",
                 "url": "https://github.com/Code-suphub"
             },
             "type": ["ui"],
-            "tags": ["magpie", "quota", "status-bar", "tokens", "cost", "tps", "permissions"],
+            "tags": ["magpie", "quota", "status-bar", "tokens", "cost", "tps", "context", "permissions"],
             "repository": "https://github.com/Code-suphub/code-alma-plugins",
             "path": "plugins/magpie-status",
             "downloads": 0,
