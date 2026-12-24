@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-24T08:12:12Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,24 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "session-skill-tracker",
+            "name": "会话 Skills & Tools",
+            "version": "1.4.0",
+            "description": "Inspect loaded skills, local candidate tool definitions and recorded calls with offline token estimates. Simplified Chinese UI.",
+            "author": {
+                "name": "Stxr",
+                "url": "https://github.com/Stxr"
+            },
+            "homepage": "https://github.com/Stxr/alma-session-skill-tracker",
+            "type": ["ui"],
+            "tags": ["skills", "tools", "tokens", "status-bar"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/session-skill-tracker",
             "downloads": 0,
             "rating": 0,
             "featured": false
