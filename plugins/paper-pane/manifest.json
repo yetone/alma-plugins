@@ -1,0 +1,132 @@
+{
+  "id": "paper-pane",
+  "name": "PaperPane",
+  "version": "2.4.0",
+  "description": "Format-locked live paper editor & inline-diff review workbench for Markdown (.md), LaTeX (.tex), and native Word (.docx) in Alma's built-in Browser side pane.",
+  "author": {
+    "name": "flycloudW",
+    "url": "https://github.com/flycloudW/paper-pane"
+  },
+  "main": "main.js",
+  "engines": {
+    "alma": "^0.1.0"
+  },
+  "type": "composite",
+  "permissions": [
+    "tools:register",
+    "settings:read",
+    "notifications",
+    "network:fetch",
+    "shell:execute",
+    "filesystem:read"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "tools": [
+      {
+        "id": "paperpane_status",
+        "name": "Check Server Status",
+        "description": "Check local PaperPane server status, capabilities (Word/LibreOffice/XeLaTeX/Pandoc/Python), and runtime URL."
+      },
+      {
+        "id": "paperpane_open",
+        "name": "Open Paper",
+        "description": "Open a local .md / .tex / .docx paper in PaperPane and return the exact `alma iab goto` command to display it immediately in Alma's built-in sidebar browser."
+      },
+      {
+        "id": "paperpane_list_queue",
+        "name": "List Revision Queue",
+        "description": "List all pending out-of-band paragraph & figure revision tags plus rejected proposal feedback for a paper (or globally)."
+      },
+      {
+        "id": "paperpane_submit_proposal",
+        "name": "Submit Revision Proposal",
+        "description": "Stage a non-destructive in-place red-green diff (or side-by-side figure) revision proposal directly under the target block without overwriting the file."
+      },
+      {
+        "id": "paperpane_list_proposals",
+        "name": "List Proposals",
+        "description": "List revision proposals and review feedback for a paper (filterable by status)."
+      },
+      {
+        "id": "paperpane_reply_feedback",
+        "name": "Reply Proposal Feedback",
+        "description": "Post a clarifying question or update note on an active proposal card."
+      },
+      {
+        "id": "paperpane_read_docx",
+        "name": "Read Word Document",
+        "description": "Read structured blocks (bodyIndex, headings, paragraphs, tables, inline OMML equations, protected TOC/fields) from a native .docx file."
+      },
+      {
+        "id": "paperpane_patch_docx",
+        "name": "Patch Word Document",
+        "description": "Surgically update, insert, or delete a .docx block in-place while 100% preserving headers, footers, TOC, bookmarks, and OMML equations (auto-snapshotting first)."
+      },
+      {
+        "id": "paperpane_create_snapshot",
+        "name": "Create Snapshot",
+        "description": "Pin a pre-AI safety snapshot (text or byte-exact binary .docx) into PaperPane's shared history vault (~/.md-word-preview/history/)."
+      },
+      {
+        "id": "paperpane_bookmark",
+        "name": "Manage Progress Bookmark",
+        "description": "Read, set, or clear the single-document progress bookmark for a paper."
+      }
+    ],
+    "commands": [
+      {
+        "id": "paper-pane.openSidebar",
+        "title": "Open PaperPane Sidebar",
+        "category": "PaperPane"
+      },
+      {
+        "id": "paper-pane.pickAndOpenFile",
+        "title": "Pick & Open Paper in PaperPane",
+        "category": "PaperPane"
+      },
+      {
+        "id": "paper-pane.openStatus",
+        "title": "Check PaperPane Server Status",
+        "category": "PaperPane"
+      }
+    ],
+    "configuration": {
+      "title": "PaperPane",
+      "properties": {
+        "paperPane.serverUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional fixed local loopback URL (only 127.0.0.1, localhost, or [::1] allowed). Leave empty to auto-discover from runtime.json."
+        },
+        "paperPane.token": {
+          "type": "string",
+          "default": "",
+          "description": "Optional authentication token used only when paperPane.serverUrl is manually set. Auto-discovery reads the token from runtime.json."
+        },
+        "paperPane.repoPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a local clone of flycloudW/paper-pane used to auto-start core/server.mjs on demand when no PaperPane server is running."
+        },
+        "paperPane.dataDir": {
+          "type": "string",
+          "default": "",
+          "description": "Optional shared PaperPane data directory (defaults to ~/.md-word-preview)."
+        },
+        "paperPane.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically start a local PaperPane server on demand when no running instance is discovered and paperPane.repoPath is configured."
+        },
+        "paperPane.showInStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a one-click PaperPane button in Alma's status bar to open the sidebar editor without chatting."
+        }
+      }
+    }
+  }
+}

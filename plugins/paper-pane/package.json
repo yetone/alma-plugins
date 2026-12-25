@@ -1,0 +1,30 @@
+{
+  "name": "alma-plugin-paper-pane",
+  "version": "2.4.0",
+  "description": "Alma plugin for PaperPane — format-locked live paper editor & inline-diff review workbench for .md, .tex, and native .docx.",
+  "type": "module",
+  "license": "MIT",
+  "main": "main.js",
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/flycloudW/paper-pane.git",
+    "directory": "adapters/alma-plugin"
+  },
+  "homepage": "https://github.com/flycloudW/paper-pane",
+  "keywords": [
+    "alma-plugin",
+    "paper-pane",
+    "academic-writing",
+    "docx",
+    "latex",
+    "markdown",
+    "inline-diff"
+  ],
+  "scripts": {
+    "check": "node --check main.js && node --check paperpane-client.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
