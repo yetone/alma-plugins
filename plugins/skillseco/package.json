@@ -1,0 +1,29 @@
+{
+  "author": "Greatbeing",
+  "description": "SkillsEco for Alma: skill population health checkup, budget-aware selection, honest outcome ledger, approval-gated policy proposals.",
+  "engines": {
+    "node": ">=18"
+  },
+  "homepage": "https://github.com/Greatbeing/SkillsEco",
+  "keywords": [
+    "alma",
+    "alma-plugin",
+    "agent-skills",
+    "skills",
+    "evaluation",
+    "observability"
+  ],
+  "license": "MIT",
+  "main": "main.js",
+  "name": "alma-plugin-skillseco",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Greatbeing/SkillsEco"
+  },
+  "scripts": {
+    "check": "node --check main.js && node -e \"JSON.parse(require('fs').readFileSync('manifest.json','utf8'));console.log('manifest ok')\"",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

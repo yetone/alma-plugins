@@ -1,0 +1,95 @@
+{
+  "activationEvents": [
+    "onStartup"
+  ],
+  "author": {
+    "name": "Greatbeing",
+    "url": "https://github.com/Greatbeing/SkillsEco"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "skillseco.checkup",
+        "title": "SkillsEco: Run Skill Population Checkup"
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "skillseco.command": {
+          "default": "",
+          "description": "Path to the skillseco executable. Empty = auto-detect (skillseco on PATH, ~/.local/bin/skillseco, then uvx/pipx no-install runners).",
+          "type": "string"
+        },
+        "skillseco.ledger": {
+          "default": "",
+          "description": "Fulfillment ledger path. Empty = ~/.skillseco/ledger.jsonl (local only, never uploaded).",
+          "type": "string"
+        },
+        "skillseco.remindRecord": {
+          "default": true,
+          "description": "Remind once after a reply when a selection is still unrecorded.",
+          "type": "boolean"
+        },
+        "skillseco.roots": {
+          "default": [],
+          "description": "Skill folders to scan. Empty = Alma (~/.config/alma/skills), Claude Code (~/.claude/skills), Codex (~/.codex/skills), agents (~/.agents/skills), existing ones only.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skillseco.timeoutMs": {
+          "default": 60000,
+          "description": "CLI timeout in milliseconds (5000-300000). First uvx run may download the package.",
+          "type": "number"
+        }
+      },
+      "title": "SkillsEco"
+    },
+    "tools": [
+      {
+        "description": "Diagnose CLI availability, scanned skill folders, and ledger location. Read-only.",
+        "id": "skillseco_status",
+        "name": "SkillsEco Status"
+      },
+      {
+        "description": "Skill population health score, duplicates, stale skills, evidence coverage, top-3 fixes. Read-only proposals.",
+        "id": "skillseco_checkup",
+        "name": "SkillsEco Checkup"
+      },
+      {
+        "description": "Budget-aware skill composition for a task, recorded with a runId for outcome accounting.",
+        "id": "skillseco_select",
+        "name": "SkillsEco Select"
+      },
+      {
+        "description": "Record honest task outcome (success/partial/failure/negative_transfer) into the local fulfillment ledger.",
+        "id": "skillseco_record",
+        "name": "SkillsEco Record"
+      },
+      {
+        "description": "Promote/demote/quarantine/retire proposals from ledger evidence. Proposals only, approval-gated.",
+        "id": "skillseco_policy",
+        "name": "SkillsEco Policy"
+      }
+    ]
+  },
+  "description": "Evidence layer for your skill population: health checkup, budget-aware selection, honest outcome ledger, and promote/demote/retire proposals across Alma, Claude Code, and Codex skill folders. Read-only by default; nothing changes without your approval.",
+  "engines": {
+    "alma": ">=0.4.0"
+  },
+  "homepage": "https://github.com/Greatbeing/SkillsEco",
+  "id": "skillseco",
+  "license": "MIT",
+  "main": "main.js",
+  "name": "SkillsEco",
+  "permissions": [
+    "tools:register",
+    "notifications",
+    "shell:execute",
+    "filesystem:read",
+    "filesystem:write"
+  ],
+  "type": "composite",
+  "version": "0.1.0"
+}
