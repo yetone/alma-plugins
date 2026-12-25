@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-25T17:26:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,24 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "paper-pane",
+            "name": "PaperPane",
+            "version": "2.4.0",
+            "description": "Format-locked live paper editor & inline-diff review workbench for Markdown (.md), LaTeX (.tex), and native Word (.docx) in Alma's built-in Browser side pane.",
+            "author": {
+                "name": "flycloudW",
+                "url": "https://github.com/flycloudW/paper-pane"
+            },
+            "homepage": "https://github.com/flycloudW/paper-pane",
+            "type": ["tool", "ui"],
+            "tags": ["academic", "writing", "docx", "latex", "markdown", "paper-editor", "inline-diff", "sidebar", "status-bar"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/paper-pane",
             "downloads": 0,
             "rating": 0,
             "featured": false
