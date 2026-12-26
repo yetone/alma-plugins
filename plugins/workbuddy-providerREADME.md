@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.2.0-0e7490?style=flat-square" alt="version"></a>
+  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.2.1-0e7490?style=flat-square" alt="version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/087xiaoqian/alma-workbuddy-provider/stargazers"><img src="https://img.shields.io/github/stars/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="GitHub stars"></a>
 </p>
@@ -53,6 +53,12 @@
 - 宿主版本：支持 `provider` 类型插件（`context.providers.register`）并带有 `manifest.json` 校验的 Alma 版本；`engines.alma` 声明为 `>=0.1.0`，建议在最新桌面版上运行。
 - 插件入口为编译好的 `main.js`，无需构建环境即可安装运行；提供源码 `main.ts` 供自行构建。
 - 已在 Windows 真机验证：浏览器 OAuth 登录、流式对话、工具调用、模型倍率标签均正常。
+
+## 更新
+
+- **插件市场 / GitHub URL 安装的用户**：在 `设置 → 插件` 点击「检查更新」（或在提示有新版本时点「更新」）。Alma 会自动拉取新包并覆盖旧文件，**已保存的登录令牌、权限和启用模型列表都会保留**。
+- **手动复制安装的用户**：Alma 没有记录安装来源，不会弹出更新提示。请在 `设置 → 插件` 卸载本插件，然后按「方式 A（GitHub URL）」重新安装。登录令牌存放在独立的插件存储目录，卸载插件目录不会清除它；升级后若模型选择器里找不到模型，到对应分组里重新启用一次即可。
+- **从 1.x 升级**：1.x 依赖外部登录态；升级到 2.x 后需在状态栏或提供商页点一次「登录」，在浏览器完成一次授权即可。
 
 ## 功能一览
 
