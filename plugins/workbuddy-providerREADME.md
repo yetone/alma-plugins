@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.1.0-0e7490?style=flat-square" alt="version"></a>
+  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.2.0-0e7490?style=flat-square" alt="version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/087xiaoqian/alma-workbuddy-provider/stargazers"><img src="https://img.shields.io/github/stars/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="GitHub stars"></a>
 </p>
@@ -65,7 +65,9 @@
 | 倍率标签 | 模型名后显示 `×倍率`、免费活动显示 `免费`、活动折扣显示 `折后 ×…`，按活动有效期实时判定 | [功能特性](docs/README/02-功能特性.md#模型与价格) |
 | 目录与能力同步 | 自动同步模型 ID、上下文窗口、最大输出、工具调用/图片/推理档位能力 | [功能特性](docs/README/02-功能特性.md#模型与价格) |
 | 对话与工具调用 | 走宿主标准 OpenAI 兼容链路，支持流式与非流式；上游渠道校验拒绝时自动按阶梯重试 | [工作原理](docs/README/03-工作原理.md) |
-| 状态栏管理入口 | 输入框下方显示登录状态，一键登录、切换账号区域、退出登录 | [功能特性](docs/README/02-功能特性.md) |
+| 状态栏管理入口 | 输入框下方显示登录状态与积分余额，一键登录、切换账号区域、退出登录 | [功能特性](docs/README/02-功能特性.md) |
+| 积分余额显示 | 状态栏实时显示各已登录区域的积分余额，每 5 分钟刷新 | [功能特性](docs/README/02-功能特性.md#积分余额与每日签到) |
+| 每日签到领积分 | 状态栏「领积分」按钮一键签到，支持国内版与国际版，领完自动隐藏 | [功能特性](docs/README/02-功能特性.md#积分余额与每日签到) |
 
 更多能力与细节见[功能特性](docs/README/02-功能特性.md)。
 

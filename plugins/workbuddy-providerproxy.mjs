@@ -360,6 +360,7 @@ async function oauthPoll(loginId) {
     s.accountSummary = { uid: account.uid, nickname: account.nickname, domain: account.domain }
     catalogCache.delete(region)
     modelRegionMap.clear()
+    clearBillingCache(region)
     oauthSessions.delete(loginId)
     return { done: true, region, account: s.accountSummary }
   } catch (e) {
@@ -367,6 +368,48 @@ async function oauthPoll(loginId) {
     oauthSessions.delete(loginId)
     return { done: true, error: s.error }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Credits & daily check-in (read-only balance + user-triggered claim)
+// ---------------------------------------------------------------------------
+
+const creditsCache = new Map() // region -> { at, value }
+const checkinCache = new Map() // region -> { at, value }
+const CREDITS_TTL = 5 * 60 * 1000
+const CHECKIN_TTL = 60 * 1000
+
+async function getCredits(region, force = false) {
+  const cached = creditsCache.get(region)
+  if (!force && cached && Date.now() - cached.at < CREDITS_TTL) return cached.value
+  const cred = await ensureFreshCredential(region)
+  const value = await client.fetchCredits(cred)
+  creditsCache.set(region, { at: Date.now(), value })
+  return value
+}
+
+async function getCheckin(region, force = false) {
+  const cached = checkinCache.get(region)
+  if (!force && cached && Date.now() - cached.at < CHECKIN_TTL) return cached.value
+  const cred = await ensureFreshCredential(region)
+  const value = await client.fetchCheckinStatus(cred)
+  checkinCache.set(region, { at: Date.now(), value })
+  return value
+}
+
+async function claimCheckin(region) {
+  const cred = await ensureFreshCredential(region)
+  const claim = await client.claimDailyCheckin(cred)
+  creditsCache.delete(region)
+  checkinCache.delete(region)
+  let balance = null
+  try { balance = (await getCredits(region, true)).total } catch {}
+  return { ...claim, balance }
+}
+
+function clearBillingCache(region) {
+  if (region) { creditsCache.delete(region); checkinCache.delete(region) }
+  else { creditsCache.clear(); checkinCache.clear() }
 }
 
 // ---------------------------------------------------------------------------
@@ -691,6 +734,7 @@ const server = http.createServer(async (req, res) => {
       saveStore(s)
       catalogCache.clear()
       modelRegionMap.clear()
+      clearBillingCache()
       return json(res, 200, { ok: true, remaining: Object.keys(s.accounts) })
     }
 
@@ -714,6 +758,41 @@ const server = http.createServer(async (req, res) => {
         saveStore(s)
       }
       return json(res, 200, { ok: true, activeRegion: regionsActive(s) })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/credits') {
+      const region = requestedRegion || preferredSignedInRegion()
+      if (!region) return openaiError(res, 401, 'not_signed_in', '尚未登录 WorkBuddy')
+      try {
+        const c = await getCredits(region, url.searchParams.get('force') === '1')
+        return json(res, 200, { ok: true, region, total: c.total, packages: c.packages || [], expiringSoon: c.expiringSoon || 0 })
+      } catch (e) {
+        return openaiError(res, 502, 'upstream_error', String(e?.message || e))
+      }
+    }
+
+    if (req.method === 'GET' && url.pathname === '/checkin') {
+      const region = requestedRegion || preferredSignedInRegion()
+      if (!region) return openaiError(res, 401, 'not_signed_in', '尚未登录 WorkBuddy')
+      try {
+        const st = await getCheckin(region, url.searchParams.get('force') === '1')
+        return json(res, 200, { ok: true, region, ...st })
+      } catch (e) {
+        return openaiError(res, 502, 'upstream_error', String(e?.message || e))
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/checkin/claim') {
+      let body = {}
+      try { body = JSON.parse((await readBody(req)) || '{}') } catch {}
+      const region = requestedRegion || (body.region === 'cn' ? 'cn' : body.region === 'global' ? 'global' : null) || preferredSignedInRegion()
+      if (!region) return openaiError(res, 401, 'not_signed_in', '尚未登录 WorkBuddy')
+      try {
+        const claim = await claimCheckin(region)
+        return json(res, 200, { ok: true, region, ...claim })
+      } catch (e) {
+        return openaiError(res, 502, 'upstream_error', String(e?.message || e))
+      }
     }
 
     if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/v1/models/')) {

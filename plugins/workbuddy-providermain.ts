@@ -200,11 +200,64 @@ async function runOAuthLogin(context: any, baseUrl: string, fixedRegion?: 'cn' |
   return { success: false, error: 'sign-in timed out' }
 }
 
+const fmtCredits = (n: number) => Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '')
+
+async function readCredits(baseUrl: string, region: string): Promise<number | null> {
+  try {
+    const r = await fetch(`${baseUrl}/credits?region=${region}`)
+    if (!r.ok) return null
+    const j: any = await r.json()
+    return typeof j?.total === 'number' ? j.total : null
+  } catch { return null }
+}
+
+async function readCheckin(baseUrl: string, region: string): Promise<any | null> {
+  try {
+    const r = await fetch(`${baseUrl}/checkin?region=${region}`)
+    if (!r.ok) return null
+    const j: any = await r.json()
+    return j?.ok ? j : null
+  } catch { return null }
+}
+
+async function claimCreditsFlow(context: any, baseUrl: string, regions: string[]) {
+  const ui = context.ui || {}
+  let region = regions[0]
+  if (regions.length > 1 && ui.showQuickPick) {
+    try {
+      const choice = await ui.showQuickPick(regions.map((r) => ({
+        label: r === 'cn' ? '国内版（WorkBuddy）' : '国际版（WorkBuddy 国际版）',
+        value: r,
+      })), { title: '选择要领取积分的区域' })
+      if (choice === undefined) return
+      region = typeof choice === 'string' ? choice : choice.value
+    } catch {}
+  }
+  try {
+    const r = await fetch(`${baseUrl}/checkin/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ region }),
+    })
+    const j: any = await r.json().catch(() => null)
+    if (!r.ok || !j?.ok) {
+      ui.showNotification?.(`领取积分失败：${j?.error?.message || `HTTP ${r.status}`}`, { type: 'error' })
+      return
+    }
+    const gained = Number(j.credit) || 0
+    const balance = typeof j.balance === 'number' ? `，当前余额 ${fmtCredits(j.balance)} 积分` : ''
+    ui.showNotification?.(`签到成功，获得 ${fmtCredits(gained)} 积分${balance}`, { type: 'success' })
+  } catch (e: any) {
+    ui.showNotification?.(`领取积分失败：${e?.message || e}`, { type: 'error' })
+  }
+}
+
 async function manageAccounts(context: any, baseUrl: string) {
   const ui = context.ui || {}
   const options = [
     { label: '登录国际版（WorkBuddy 国际版）', value: 'login-global' },
     { label: '登录国内版（WorkBuddy）', value: 'login-cn' },
+    { label: '领取今日积分（签到）', value: 'claim' },
     { label: '退出登录', value: 'logout' },
   ]
   const picked = await ui.showQuickPick?.(options, { title: 'WorkBuddy 账号管理' })
@@ -213,6 +266,18 @@ async function manageAccounts(context: any, baseUrl: string) {
 
   if (val === 'login-global') return { signedIn: (await runOAuthLogin(context, baseUrl, 'global')).success }
   if (val === 'login-cn') return { signedIn: (await runOAuthLogin(context, baseUrl, 'cn')).success }
+  if (val === 'claim') {
+    const h = await proxyHealth(Number(process.env.WORKBUDDY_PROXY_PORT || 17992))
+    const regions: string[] = h?.regions || []
+    const eligible: string[] = []
+    for (const r of regions) {
+      const st = await readCheckin(baseUrl, r)
+      if (st?.active && !st.todayCheckedIn) eligible.push(r)
+    }
+    if (!eligible.length) { ui.showNotification?.('今天已经签到过了，明天再来～', { type: 'info' }); return }
+    await claimCreditsFlow(context, baseUrl, eligible)
+    return { claimed: true }
+  }
   if (val === 'logout') {
     const ok = await ui.showConfirmDialog?.('确定退出 WorkBuddy 登录吗？已保存的 token 会被清除。', { title: '退出登录' })
     if (ok === false) return
@@ -292,20 +357,51 @@ export async function activate(context: any) {
     }))
   }
 
-  // Status bar entry (composer tools row) so login / account switching is one click.
+  // Status bar entries (composer tools row): login/credits + daily check-in claim.
   let statusItem: any = null
+  let checkinItem: any = null
   let timer: any = null
+  const regionLabel = (r: string) => r === 'cn' ? 'WorkBuddy' : 'WorkBuddy 国际版'
+  const eligibleCheckinRegions: string[] = []
+
   const refreshStatus = async () => {
-    if (!statusItem) return
     const h = await proxyHealth(proxy.port)
     const regions: string[] = h?.regions || []
-    if (regions.length) {
-      const labels = regions.map((r) => (r === 'cn' ? 'WorkBuddy' : 'WorkBuddy 国际版')).join(' + ')
-      statusItem.text = labels
-      statusItem.tooltip = '点击管理 WorkBuddy 登录与账号区域'
-    } else {
-      statusItem.text = '登录 WorkBuddy'
-      statusItem.tooltip = '登录你的 WorkBuddy 账号以在模型选择器中使用其模型'
+    eligibleCheckinRegions.length = 0
+
+    if (statusItem) {
+      if (!regions.length) {
+        statusItem.text = '登录 WorkBuddy'
+        statusItem.tooltip = '登录你的 WorkBuddy 账号以在模型选择器中使用其模型'
+      } else {
+        const parts: string[] = []
+        for (const r of regions) {
+          const credits = await readCredits(base(), r)
+          parts.push(credits === null ? regionLabel(r) : `${regionLabel(r)} · ${fmtCredits(credits)} 积分`)
+        }
+        statusItem.text = parts.join(' + ')
+        statusItem.tooltip = '点击管理 WorkBuddy 登录、积分与账号区域'
+      }
+    }
+
+    if (checkinItem) {
+      let daily = 0
+      let claimRegions: string[] = []
+      for (const r of regions) {
+        const st = await readCheckin(base(), r)
+        if (st?.active && !st.todayCheckedIn) {
+          claimRegions.push(r)
+          daily += Number(st.dailyCredit) || 0
+        }
+      }
+      eligibleCheckinRegions.splice(0, eligibleCheckinRegions.length, ...claimRegions)
+      if (claimRegions.length) {
+        checkinItem.text = `领积分${daily > 0 ? ` +${fmtCredits(daily)}` : ''}`
+        checkinItem.tooltip = '国内版 / 国际版每日签到领积分（点击领取）'
+        checkinItem.show?.()
+      } else {
+        checkinItem.hide?.()
+      }
     }
   }
 
@@ -315,17 +411,43 @@ export async function activate(context: any) {
       description: '登录 WorkBuddy 国内版或国际版、退出登录',
       handler: async () => manageAccounts(context, base()),
     })
-    disposables.push(cmd)
+    const claimCmd = context.commands?.register?.('claimCredits', {
+      title: '领取 WorkBuddy 每日积分',
+      description: '签到领取今日积分（国内版 / 国际版）',
+      handler: async () => {
+        const h = await proxyHealth(proxy.port)
+        const regions: string[] = h?.regions || []
+        const eligible: string[] = []
+        for (const r of regions) {
+          const st = await readCheckin(base(), r)
+          if (st?.active && !st.todayCheckedIn) eligible.push(r)
+        }
+        if (!eligible.length) {
+          context.ui?.showNotification?.('今天已经签到过了，明天再来～', { type: 'info' })
+          return
+        }
+        await claimCreditsFlow(context, base(), eligible)
+        refreshStatus()
+      },
+    })
+    disposables.push(cmd, claimCmd)
+
     statusItem = context.ui?.createStatusBarItem?.({ id: 'workbuddy-status', alignment: 'left', priority: 20 })
     if (statusItem) {
       statusItem.text = 'WorkBuddy'
       statusItem.command = `${context.id}.manage`
       statusItem.show?.()
-      refreshStatus()
-      timer = setInterval(refreshStatus, 15000)
     }
+    checkinItem = context.ui?.createStatusBarItem?.({ id: 'workbuddy-checkin', alignment: 'left', priority: 21 })
+    if (checkinItem) {
+      checkinItem.text = '领积分'
+      checkinItem.tooltip = '点击领取每日签到积分'
+      checkinItem.command = `${context.id}.claimCredits`
+      checkinItem.hide?.()
+    }
+    refreshStatus()
+    timer = setInterval(refreshStatus, 5 * 60 * 1000)
   } catch {}
-
   return {
     dispose() {
       try { timer && clearInterval(timer) } catch {}
