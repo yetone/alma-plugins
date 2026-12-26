@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-23T09:07:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,23 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "magpie-status",
+            "name": "Magpie Status",
+            "version": "1.6.0",
+            "description": "Status bar for Magpie: TPS, thread usage & cost, color context-composition grid (tools/skills/MCP), provider quotas with per-provider windows, permission & sound toggles — plus a tabbed settings panel (额度 / 展示 / 权限 / 用量 / 声音). Requires a local Magpie service (http://127.0.0.1:3425).",
+            "author": {
+                "name": "bilibili",
+                "url": "https://github.com/Code-suphub"
+            },
+            "type": ["ui"],
+            "tags": ["magpie", "quota", "status-bar", "tokens", "cost", "tps", "context", "permissions"],
+            "repository": "https://github.com/Code-suphub/code-alma-plugins",
+            "path": "plugins/magpie-status",
             "downloads": 0,
             "rating": 0,
             "featured": false
