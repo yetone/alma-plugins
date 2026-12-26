@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.0.0-0e7490?style=flat-square" alt="version"></a>
+  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.1.0-0e7490?style=flat-square" alt="version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/087xiaoqian/alma-workbuddy-provider/stargazers"><img src="https://img.shields.io/github/stars/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="GitHub stars"></a>
 </p>
@@ -19,7 +19,7 @@
 
 一个独立的 [Alma](https://alma.now) `provider` 类型插件，把 WorkBuddy 的模型接到 Alma 的模型选择器。登录在浏览器里完成一次 OAuth 授权即可，不需要其它客户端或本地桌面端软件。
 
-国内版与国际版是两个并行的账号空间，可同时登录、按区域切换使用。模型列表每次从上游目录读取，模型名后附上当前的积分倍率。
+国内版与国际版是两个并行的账号空间，在模型选择器里分为两组：**`WorkBuddy`（国内版）** 与 **`WorkBuddy 国际版`（国际版）**，可同时登录、分别选用。模型列表每次从上游目录读取，模型名后附上当前的积分倍率。
 
 插件本身不提供账号、不共享凭据、不绕过计费：每次调用都消耗**你自己账号**的额度，按上游给出的倍率真实扣费，插件从不修改账号状态。
 
@@ -44,7 +44,7 @@
   然后在 设置 → 插件 点击「刷新」，确认权限 providers:manage 已授予。
 ```
 
-安装、更新或卸载后，在**设置 → 插件**刷新（或重启宿主）。登录与账号管理有两个入口：输入框下方的**状态栏项「登录 WorkBuddy」**，以及**设置 → 提供商 → WorkBuddy →「登录」**。
+安装、更新或卸载后，在**设置 → 插件**刷新（或重启宿主）。登录与账号管理有两个入口：输入框下方的**状态栏项「登录 WorkBuddy」**，以及**设置 → 提供商 → `WorkBuddy` / `WorkBuddy 国际版` →「登录」**。国际版模型在选择器里归属带后缀的「WorkBuddy 国际版」分组，方便与国内版区分。
 
 首次使用建议先选带 `免费` 标签的模型（如活动期内的 `Deepseek-V4.1-Flash`）验证链路。价格标签每 10 分钟跟随上游目录缓存刷新一次，活动到期后自动恢复显示原价倍率。
 
@@ -58,6 +58,7 @@
 
 | 功能 | 说明 | 详细文档 |
 | --- | --- | --- |
+| 分区域分类 | 模型选择器分为 `WorkBuddy`（国内版）与 `WorkBuddy 国际版`（国际版）两组，各自独立登录与选模型 | [功能特性](docs/README/02-功能特性.md#分区域分类) |
 | 内置 OAuth 登录 | 申请授权链接、浏览器确认、轮询换取凭据；登录会话不落盘、10 分钟超时，不依赖其它客户端 | [功能特性](docs/README/02-功能特性.md#登录与账号) |
 | 国内版与国际版 | 国内版 `codebuddy.cn`、国际版 `workbuddy.ai` / `codebuddy.ai` 并行支持，可同时登录、切换区域 | [功能特性](docs/README/02-功能特性.md#登录与账号) |
 | 令牌自动刷新 | 剩余有效期不足 2 分钟自动刷新并写回本地；边缘鉴权拒绝时强制刷新重试一次 | [工作原理](docs/README/03-工作原理.md) |

@@ -129,6 +129,11 @@ function normalizeCred(c) {
 let modelRegionMap = new Map() // modelId -> region
 let activeRegionHint = null
 
+function regionFromRequest(req, url) {
+  const raw = (req.headers?.['x-workbuddy-region'] || url.searchParams.get('region') || '').trim().toLowerCase()
+  return raw === 'cn' || raw === 'global' ? raw : null
+}
+
 function pickRegionForModel(modelId) {
   if (modelId && modelRegionMap.has(modelId)) {
     const r = modelRegionMap.get(modelId)
@@ -423,9 +428,11 @@ function toAlmaModels(models) {
   })
 }
 
-async function getMergedCatalog() {
+async function getMergedCatalog(onlyRegion) {
   const store = readStore()
-  const regions = Object.keys(store.accounts || {})
+  const regions = onlyRegion
+    ? (store.accounts?.[onlyRegion] ? [onlyRegion] : [])
+    : Object.keys(store.accounts || {})
   if (activeRegionHint) regions.sort((a, b) => (a === activeRegionHint ? -1 : b === activeRegionHint ? 1 : 0))
   else if (store.activeRegion) regions.sort((a, b) => (a === store.activeRegion ? -1 : b === store.activeRegion ? 1 : 0))
 
@@ -503,7 +510,7 @@ async function chatWithRescue(credential, prepared, signal) {
   return r
 }
 
-async function handleChat(req, res) {
+async function handleChat(req, res, requestedRegion) {
   let bodyText
   try {
     bodyText = await readBody(req)
@@ -530,7 +537,7 @@ async function handleChat(req, res) {
     try { await getMergedCatalog() } catch {}
   }
 
-  let region = pickRegionForModel(modelId)
+  let region = requestedRegion || pickRegionForModel(modelId)
   let cred
   try {
     cred = await ensureFreshCredential(region)
@@ -642,6 +649,7 @@ async function handleChat(req, res) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${HOST}`)
+    const requestedRegion = regionFromRequest(req, url)
 
     if (req.method === 'GET' && (url.pathname === '/healthz' || url.pathname === '/')) {
       const s = readStore()
@@ -710,7 +718,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/v1/models/')) {
       try {
-        const models = await getMergedCatalog()
+        const models = await getMergedCatalog(requestedRegion)
         return json(res, 200, {
           object: 'list',
           data: models.map((m) => ({ id: m.id, object: 'model', created: 0, owned_by: 'workbuddy' })),
@@ -722,7 +730,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/models-alma') {
       try {
-        const models = await getMergedCatalog()
+        const models = await getMergedCatalog(requestedRegion)
         return json(res, 200, { models: toAlmaModels(models) })
       } catch (e) {
         return openaiError(res, e?.status === 401 ? 401 : 502, e?.status === 401 ? 'not_signed_in' : 'upstream_error', String(e.message || e))
@@ -730,7 +738,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && (url.pathname === '/v1/chat/completions' || url.pathname === '/v1/chat/completions/')) {
-      return await handleChat(req, res)
+      return await handleChat(req, res, requestedRegion)
     }
 
     return openaiError(res, 404, 'not_found', `no such route: ${req.method} ${url.pathname}`)

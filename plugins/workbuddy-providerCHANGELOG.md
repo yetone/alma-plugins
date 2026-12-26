@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0
+
+- 模型选择器按区域分为 `WorkBuddy`（国内版）与 `WorkBuddy 国际版`（国际版）两组，国际版名称带「国际版」后缀；两组独立登录、独立启用模型。
+- 本地代理通过 `X-WorkBuddy-Region` 请求头区分区域，目录与聊天请求分别路由到对应的账号凭据。
+
 ## 2.0.0
 
 - **完全独立运行**：自带 WorkBuddy OAuth 登录（在设置 → 提供商 → WorkBuddy 点「登录」，或点输入框下方状态栏「登录 WorkBuddy」，浏览器确认即可），支持国内版（codebuddy.cn）与国际版（workbuddy.ai / codebuddy.ai）多账号、切换与退出登录。

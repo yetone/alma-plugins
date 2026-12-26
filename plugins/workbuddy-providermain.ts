@@ -1,13 +1,13 @@
-// WorkBuddy provider for Alma (v2, standalone — no DeepSeek Harness required).
+// WorkBuddy provider plugin for Alma (v2, standalone).
 //
-// Starts a loopback-only OpenAI-compatible proxy (proxy.mjs) which handles OAuth
-// sign-in with WorkBuddy directly, token refresh and the upstream protocol, and
-// registers it as an Alma model provider with `authType: 'oauth'`.
+// Registers two regional provider groups in the model picker:
+//   - `WorkBuddy`          (CN / codebuddy.cn)
+//   - `WorkBuddy 国际版`    (Global / workbuddy.ai or codebuddy.ai)
+// Both use the same loopback-only proxy (proxy.mjs) with OAuth sign-in.
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
 import * as os from 'node:os'
 
-const PROVIDER_ID = 'workbuddy'
 const PROXY_PORT = 17992
 const HEALTH_TIMEOUT_MS = 1500
 const OAUTH_TIMEOUT_MS = 9 * 60 * 1000
@@ -18,6 +18,11 @@ interface ProxyHandle {
 }
 
 let state: { context: any; proxy: ProxyHandle; base: string } | null = null
+
+const PROVIDERS = [
+  { id: 'workbuddy', name: 'WorkBuddy', region: 'cn', description: 'WorkBuddy 国内版模型（内置 OAuth 登录）' },
+  { id: 'workbuddy-global', name: 'WorkBuddy 国际版', region: 'global', description: 'WorkBuddy 国际版模型（内置 OAuth 登录）' },
+] as const
 
 function nodeCandidates(): string[] {
   const list: string[] = []
@@ -128,16 +133,23 @@ async function startProxy(context: any): Promise<ProxyHandle> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function runOAuthLogin(context: any, baseUrl: string): Promise<{ success: boolean; error?: string }> {
+async function runOAuthLogin(context: any, baseUrl: string, fixedRegion?: 'cn' | 'global'): Promise<{ success: boolean; error?: string }> {
   const ui = context.ui || {}
-  const regionChoices = [
-    { label: '国际版（workbuddy.ai）', description: '使用 workbuddy.ai 域名的账号登录', value: JSON.stringify({ region: 'global', base: 'https://www.workbuddy.ai' }) },
-    { label: '国际版（codebuddy.ai）', description: '使用 codebuddy.ai 域名的账号登录', value: JSON.stringify({ region: 'global', base: 'https://www.codebuddy.ai' }) },
-    { label: '国内版（codebuddy.cn）', description: '使用 codebuddy.cn 域名的国内账号登录', value: JSON.stringify({ region: 'cn', base: 'https://www.codebuddy.cn' }) },
-  ]
+  const regionChoices = fixedRegion === 'cn'
+    ? [{ label: '国内版（codebuddy.cn）', description: '使用 codebuddy.cn 域名的国内账号登录', value: JSON.stringify({ region: 'cn', base: 'https://www.codebuddy.cn' }) }]
+    : fixedRegion === 'global'
+      ? [
+          { label: '国际版（workbuddy.ai）', description: '使用 workbuddy.ai 域名的账号登录', value: JSON.stringify({ region: 'global', base: 'https://www.workbuddy.ai' }) },
+          { label: '国际版（codebuddy.ai）', description: '使用 codebuddy.ai 域名的账号登录', value: JSON.stringify({ region: 'global', base: 'https://www.codebuddy.ai' }) },
+        ]
+      : [
+          { label: '国际版（workbuddy.ai）', description: '使用 workbuddy.ai 域名的账号登录', value: JSON.stringify({ region: 'global', base: 'https://www.workbuddy.ai' }) },
+          { label: '国际版（codebuddy.ai）', description: '使用 codebuddy.ai 域名的账号登录', value: JSON.stringify({ region: 'global', base: 'https://www.codebuddy.ai' }) },
+          { label: '国内版（codebuddy.cn）', description: '使用 codebuddy.cn 域名的国内账号登录', value: JSON.stringify({ region: 'cn', base: 'https://www.codebuddy.cn' }) },
+        ]
 
   let picked = regionChoices[0].value
-  if (ui.showQuickPick) {
+  if (regionChoices.length > 1 && ui.showQuickPick) {
     try {
       const choice = await ui.showQuickPick(regionChoices, { title: '选择 WorkBuddy 登录区域' })
       if (choice === undefined) return { success: false, error: '已取消登录' }
@@ -145,7 +157,7 @@ async function runOAuthLogin(context: any, baseUrl: string): Promise<{ success: 
     } catch {}
   }
   let chosen: any
-  try { chosen = JSON.parse(picked) } catch { chosen = { region: 'global', base: 'https://www.workbuddy.ai' } }
+  try { chosen = JSON.parse(picked) } catch { chosen = { region: regionChoices[0].value ? 'global' : 'cn', base: 'https://www.workbuddy.ai' } }
 
   const startRes = await fetch(`${baseUrl}/oauth/start`, {
     method: 'POST',
@@ -191,38 +203,16 @@ async function runOAuthLogin(context: any, baseUrl: string): Promise<{ success: 
 async function manageAccounts(context: any, baseUrl: string) {
   const ui = context.ui || {}
   const options = [
-    { label: '登录 / 添加 WorkBuddy 账号', value: 'login' },
-    { label: '切换当前使用的账号区域', value: 'switch' },
+    { label: '登录国际版（WorkBuddy 国际版）', value: 'login-global' },
+    { label: '登录国内版（WorkBuddy）', value: 'login-cn' },
     { label: '退出登录', value: 'logout' },
   ]
   const picked = await ui.showQuickPick?.(options, { title: 'WorkBuddy 账号管理' })
   const val = typeof picked === 'string' ? picked : picked?.value
   if (!val) return
 
-  if (val === 'login') {
-    const res = await runOAuthLogin(context, baseUrl)
-    return { signedIn: res.success }
-  }
-  if (val === 'switch') {
-    const r = await fetch(`${baseUrl}/accounts`)
-    const j: any = await r.json().catch(() => null)
-    const accounts: any[] = j?.accounts || []
-    if (!accounts.length) return { error: '当前没有已登录的账号' }
-    const choices = accounts.map((a) => ({
-      label: `${a.region === 'cn' ? '国内版' : '国际版'} · ${a.nickname || a.domain}${a.active ? '（当前）' : ''}`,
-      value: a.region,
-    }))
-    const sel = await ui.showQuickPick?.(choices, { title: '选择要使用的账号区域' })
-    const region = typeof sel === 'string' ? sel : sel?.value
-    if (!region) return
-    await fetch(`${baseUrl}/accounts/select`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ region }),
-    })
-    ui.showNotification?.('已切换 WorkBuddy 账号区域', { type: 'info' })
-    return { activeRegion: region }
-  }
+  if (val === 'login-global') return { signedIn: (await runOAuthLogin(context, baseUrl, 'global')).success }
+  if (val === 'login-cn') return { signedIn: (await runOAuthLogin(context, baseUrl, 'cn')).success }
   if (val === 'logout') {
     const ok = await ui.showConfirmDialog?.('确定退出 WorkBuddy 登录吗？已保存的 token 会被清除。', { title: '退出登录' })
     if (ok === false) return
@@ -246,11 +236,60 @@ export async function activate(context: any) {
   state = { context, proxy, base: `http://127.0.0.1:${proxy.port}` }
   const base = () => `http://127.0.0.1:${proxy.port}`
 
-  const fetchModels = async () => {
-    const r = await fetch(`${base()}/models-alma`)
-    if (!r.ok) return []
-    const j: any = await r.json()
-    return Array.isArray(j.models) ? j.models : []
+  const disposables: any[] = []
+
+  for (const def of PROVIDERS) {
+    const region = def.region
+    const fetchModels = async () => {
+      const r = await fetch(`${base()}/models-alma?region=${region}`)
+      if (!r.ok) return []
+      const j: any = await r.json()
+      return Array.isArray(j.models) ? j.models : []
+    }
+
+    disposables.push(context.providers.register({
+      id: def.id,
+      name: def.name,
+      description: def.description,
+      authType: 'oauth',
+      sdkType: 'openai-compatible',
+      isAuthenticated: async () => {
+        let h = await proxyHealth(proxy.port)
+        if (!h) {
+          try {
+            proxy = await startProxy(context)
+            state = { context, proxy, base: `http://127.0.0.1:${proxy.port}` }
+            h = await proxyHealth(proxy.port)
+          } catch {
+            return false
+          }
+        }
+        return !!h && Array.isArray(h.regions) && h.regions.includes(region)
+      },
+      authenticate: async () => runOAuthLogin(context, base(), region),
+      logout: async () => {
+        try {
+          await fetch(`${base()}/logout`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ region }),
+          })
+        } catch (e: any) {
+          context.logger.warn(`logout failed: ${e?.message || e}`)
+        }
+      },
+      getModels: async () => {
+        try { return await fetchModels() } catch (e: any) { context.logger.warn(`getModels (${region}) failed: ${e?.message || e}`); return [] }
+      },
+      fetchModels: async () => {
+        try { return await fetchModels() } catch (e: any) { context.logger.warn(`fetchModels (${region}) failed: ${e?.message || e}`); return [] }
+      },
+      getSDKConfig: async () => ({
+        apiKey: 'workbuddy-local',
+        baseURL: `${base()}/v1`,
+        headers: { 'X-WorkBuddy-Region': region },
+      }),
+    }))
   }
 
   // Status bar entry (composer tools row) so login / account switching is one click.
@@ -259,9 +298,10 @@ export async function activate(context: any) {
   const refreshStatus = async () => {
     if (!statusItem) return
     const h = await proxyHealth(proxy.port)
-    if (h?.signedIn) {
-      const regions = (h.regions || []).map((r: string) => (r === 'cn' ? '国内版' : '国际版')).join('/')
-      statusItem.text = `WorkBuddy（${regions}）`
+    const regions: string[] = h?.regions || []
+    if (regions.length) {
+      const labels = regions.map((r) => (r === 'cn' ? 'WorkBuddy' : 'WorkBuddy 国际版')).join(' + ')
+      statusItem.text = labels
       statusItem.tooltip = '点击管理 WorkBuddy 登录与账号区域'
     } else {
       statusItem.text = '登录 WorkBuddy'
@@ -269,50 +309,13 @@ export async function activate(context: any) {
     }
   }
 
-  const registration = context.providers.register({
-    id: PROVIDER_ID,
-    name: 'WorkBuddy',
-    description: '本机登录的 WorkBuddy 模型（内置 OAuth 登录）',
-    authType: 'oauth',
-    sdkType: 'openai-compatible',
-    isAuthenticated: async () => {
-      let h = await proxyHealth(proxy.port)
-      if (!h) {
-        try {
-          proxy = await startProxy(context)
-          state = { context, proxy, base: `http://127.0.0.1:${proxy.port}` }
-          h = await proxyHealth(proxy.port)
-        } catch {
-          return false
-        }
-      }
-      return !!h?.signedIn
-    },
-    authenticate: async () => {
-      const res = await runOAuthLogin(context, base())
-      return res
-    },
-    logout: async () => {
-      try {
-        await fetch(`${base()}/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      } catch (e: any) {
-        context.logger.warn(`logout failed: ${e?.message || e}`)
-      }
-    },
-    getModels: fetchModels,
-    fetchModels,
-    getSDKConfig: async () => ({
-      apiKey: 'workbuddy-local',
-      baseURL: `${base()}/v1`,
-    }),
-  })
-
   try {
     const cmd = context.commands?.register?.('manage', {
       title: '管理 WorkBuddy 登录与账号',
-      description: '登录 WorkBuddy、切换账号区域或退出登录',
+      description: '登录 WorkBuddy 国内版或国际版、退出登录',
       handler: async () => manageAccounts(context, base()),
     })
+    disposables.push(cmd)
     statusItem = context.ui?.createStatusBarItem?.({ id: 'workbuddy-status', alignment: 'left', priority: 20 })
     if (statusItem) {
       statusItem.text = 'WorkBuddy'
@@ -321,21 +324,14 @@ export async function activate(context: any) {
       refreshStatus()
       timer = setInterval(refreshStatus, 15000)
     }
-    return {
-      dispose() {
-        try { timer && clearInterval(timer) } catch {}
-        try { statusItem?.dispose?.() } catch {}
-        try { cmd?.dispose?.() } catch {}
-        try { registration?.dispose?.() } catch {}
-        try { if (proxy?.child) proxy.child.kill() } catch {}
-      },
-    }
-  } catch {
-    return {
-      dispose() {
-        try { registration?.dispose?.() } catch {}
-        try { if (proxy?.child) proxy.child.kill() } catch {}
-      },
-    }
+  } catch {}
+
+  return {
+    dispose() {
+      try { timer && clearInterval(timer) } catch {}
+      try { statusItem?.dispose?.() } catch {}
+      for (const d of disposables) try { d?.dispose?.() } catch {}
+      try { if (proxy?.child) proxy.child.kill() } catch {}
+    },
   }
 }

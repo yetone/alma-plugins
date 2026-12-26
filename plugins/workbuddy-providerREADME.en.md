@@ -10,7 +10,7 @@
 
 ## Overview
 
-A standalone Alma `provider` plugin that exposes WorkBuddy models in Alma's model picker. Sign in once via OAuth in your browser — no other client or desktop app required.
+A standalone Alma `provider` plugin that exposes WorkBuddy models in Alma's model picker, grouped as `WorkBuddy` (CN) and `WorkBuddy 国际版` (Global). Sign in once via OAuth in your browser — no other client or desktop app required.
 
 The plugin never provides or shares accounts, and never bypasses billing: every call consumes your own account's credits at the upstream multiplier.
 
@@ -22,7 +22,7 @@ The plugin never provides or shares accounts, and never bypasses billing: every 
 
 - Install from GitHub URL: `Settings → Plugins → Install` → `https://github.com/087xiaoqian/alma-workbuddy-provider`
 - Or copy `manifest.json`, `main.js`, `proxy.mjs`, `transport.js` into `<Alma plugins dir>/workbuddy-provider/` and click Refresh under `Settings → Plugins`.
-- Grant the `providers:manage` permission, then sign in via the composer status bar item (`登录 WorkBuddy`) or `Settings → Providers → WorkBuddy → Sign in`.
+- Grant the `providers:manage` permission, then sign in via the composer status bar item (`登录 WorkBuddy`) or `Settings → Providers → WorkBuddy` / `WorkBuddy 国际版` → Sign in.
 
 ## Features
 
