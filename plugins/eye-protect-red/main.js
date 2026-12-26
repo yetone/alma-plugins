@@ -20,33 +20,6 @@ const palettes = [
     error: '#e31414', onError: '#ffffff', selection: '#ffccd5',
     syntax: ['#f78b8b', '#a4133c', '#e31414', '#ff8fa3', '#ff4d6d', '#ff4d6d', '#e04f4f', '#a4133c', '#e31414', '#ff758f'],
   },
-  {
-    // Ladybug with redder surfaces
-    name: 'light-ladybug-deep', displayName: 'Eye-Protect Red Light (Ladybug Deep)', type: 'light',
-    bg: '#ffecec', fg: '#3d0a0d', card: '#fff6f7', sidebar: '#ffe2e2',
-    surface: '#ffd6d6', hover: '#ffcccc', border: '#f5b5b5',
-    primary: '#e31414', onPrimary: '#ffffff', muted: '#a4133c',
-    error: '#e31414', onError: '#ffffff', selection: '#ffc2c2',
-    syntax: ['#f78b8b', '#a4133c', '#e31414', '#ff8fa3', '#ff4d6d', '#ff4d6d', '#e04f4f', '#a4133c', '#e31414', '#ff758f'],
-  },
-  {
-    // Zifoduk.pink-hyper-floss, light variant (MIT)
-    name: 'light-hyper-floss', displayName: 'Eye-Protect Red Light (Hyper Floss)', type: 'light',
-    bg: '#ffecec', fg: '#5c0017', card: '#fff5f5', sidebar: '#ffecec',
-    surface: '#ffe0e3', hover: '#ffd0d8', border: '#ff9db4',
-    primary: '#ff2e63', onPrimary: '#ffffff', muted: '#ff7397',
-    error: '#c22f36', onError: '#ffffff', selection: '#ffb9c8',
-    syntax: ['#4b0013', '#c20049', '#c22f36', '#998412', '#5c0017', '#ab0098', '#ff0054', '#058ed1', '#c20049', '#c22f36'],
-  },
-  {
-    // tombliboo0226.yaobian-theme, Danxia light (MIT)
-    name: 'light-danxia', displayName: 'Eye-Protect Red Light (Danxia)', type: 'light',
-    bg: '#fff7f7', fg: '#4a1c1c', card: '#fffcfc', sidebar: '#fff0f0',
-    surface: '#f8e6e6', hover: '#f3dcdc', border: '#e9dcdc',
-    primary: '#a03c3c', onPrimary: '#fff7f7', muted: '#834f4d',
-    error: '#dd0000', onError: '#ffffff', selection: '#e4c2c2',
-    syntax: ['#a1756d', '#4a1c1c', '#3a6cd1', '#754e9e', '#007e81', '#ae5a56', '#b03833', '#865700', '#b03833', '#865700'],
-  },
 ];
 
 const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
