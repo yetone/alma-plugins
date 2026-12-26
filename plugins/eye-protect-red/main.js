@@ -12,12 +12,12 @@ const palettes = [
     syntax: ['#e7c0c0', '#fb9a4b', '#eb939a', '#cd8d8d', '#ffe862', '#ffb454', '#ff6262', '#fec758', '#ff6262', '#fec758'],
   },
   {
-    // LizRomero.red-rose-ladybugtheme (MIT)
-    name: 'light-ladybug', displayName: 'Eye-Protect Light', type: 'light',
-    bg: '#fff6f7', fg: '#3d0a0d', card: '#ffffff', sidebar: '#fff0f2',
-    surface: '#ffe5ec', hover: '#ffe2e2', border: '#ffccd5',
+    // LizRomero.red-rose-ladybugtheme (MIT), with redder surfaces
+    name: 'light-ladybug-deep', displayName: 'Eye-Protect Light', type: 'light',
+    bg: '#ffecec', fg: '#3d0a0d', card: '#fff6f7', sidebar: '#ffe2e2',
+    surface: '#ffd6d6', hover: '#ffcccc', border: '#f5b5b5',
     primary: '#e31414', onPrimary: '#ffffff', muted: '#a4133c',
-    error: '#e31414', onError: '#ffffff', selection: '#ffccd5',
+    error: '#e31414', onError: '#ffffff', selection: '#ffc2c2',
     syntax: ['#f78b8b', '#a4133c', '#e31414', '#ff8fa3', '#ff4d6d', '#ff4d6d', '#e04f4f', '#a4133c', '#e31414', '#ff758f'],
   },
 ];
