@@ -1,104 +1,107 @@
-# WorkBuddy 模型接入（Alma 插件）
+<h1 align="center">WorkBuddy 模型接入（Alma 插件）</h1>
 
-把 **WorkBuddy** 的模型直接接进 **[Alma](https://alma.now)**，在模型选择器里选来用。
+<p align="center"><b>把 WorkBuddy 模型（国内版与国际版）直接接入 Alma：自带 OAuth 登录，模型名旁实时显示积分倍率，限时免费与活动折扣一眼可见，流式对话与工具调用完整可用。</b></p>
 
-**不需要安装 DeepSeek Harness（DSH），也不需要安装 WorkBuddy 桌面 App** —— 插件自带 WorkBuddy 的 OAuth 登录。
+<p align="center">
+  <a href="README.en.md">English</a> ·
+  <a href="#文档索引">文档索引</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider/issues">问题反馈</a>
+</p>
 
-- 🔑 **自带登录**：在 Alma 里点一下登录，浏览器里确认授权即可；token 存本机、过期自动刷新。
-- 🏷️ **名字旁标价格**：模型名后直接显示积分倍率（如 `GPT-5.5（×3.31）`），限时免费显示 `免费`，活动折扣显示 `折后 ×…`。
-- 🔄 **目录实时同步**：模型列表、上下文窗口、最大输出、工具调用 / 图片 / 思考档位能力均从上游同步。
-- 👥 **多账号多区域**：支持国内版与国际版，可同时登录、切换使用的区域，也可单独退出。
-- 🧰 **标准提供商插件**：作为 Alma `provider` 类型插件注册，流式对话、工具调用都走 Alma 正常链路。
+<p align="center">
+  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider"><img src="https://img.shields.io/badge/version-2.0.0-0e7490?style=flat-square" alt="version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/087xiaoqian/alma-workbuddy-provider/stargazers"><img src="https://img.shields.io/github/stars/087xiaoqian/alma-workbuddy-provider?style=flat-square" alt="GitHub stars"></a>
+</p>
 
-> English summary: a standalone Alma `provider` plugin that brings WorkBuddy models into Alma's model picker. It signs in to WorkBuddy via OAuth in the browser (no DeepSeek Harness or desktop app required), stores tokens locally with automatic refresh, and shows live credit-multiplier pricing next to each model name.
+## 简介
 
-## 工作原理
+一个独立的 [Alma](https://alma.now) `provider` 类型插件，把 WorkBuddy 的模型接到 Alma 的模型选择器。登录在浏览器里完成一次 OAuth 授权即可，不需要其它客户端或本地桌面端软件。
 
-```
-Alma ──▶ main.js（provider 插件）──▶ 本地代理 proxy.mjs（只监听 127.0.0.1:17992）
-                                      ├── OAuth 登录 / token 刷新（直接请求 WorkBuddy 上游）
-                                      ├── token、设备盐 → 存在 Alma 插件存储目录
-                                      └── 调用上游模型接口（使用 transport.js）
-```
+国内版与国际版是两个并行的账号空间，可同时登录、按区域切换使用。模型列表每次从上游目录读取，模型名后附上当前的积分倍率。
 
-- `transport.js` 是从 [dsh-connect-workbuddy](https://github.com/dingminhua/dsh-connect-workbuddy)（MIT 许可，Copyright (c) 2026 LaoDing）打包来的**协议传输层代码**：负责上游请求头构造、请求体预处理、模型目录读取、token 刷新、以及上游渠道校验拒绝时的重试处理。仅在构建时打包，**运行时完全自包含**，不包含也不读取 DSH 的文件或配置。
-- 因为 OAuth 登录是独立的，新用户在 Alma 里登录一次就能用；token 只保存在本机，除 WorkBuddy 上游外不发给任何第三方。
+插件本身不提供账号、不共享凭据、不绕过计费：每次调用都消耗**你自己账号**的额度，按上游给出的倍率真实扣费，插件从不修改账号状态。
 
-## 安装
+## 风险提示
 
-### 方式一：插件市场（上架后）
+> **WorkBuddy 已开始限制非官方客户端请求。上游一旦收紧限制，插件可能失效。请先阅读[免责声明](#免责声明)，自行评估账号风险；使用官方 WorkBuddy 客户端始终是最安全的选择。**
 
-Alma → 设置 → 插件 → Marketplace（插件市场）标签 → 搜索 `WorkBuddy 模型接入` → 安装。
+本插件调用 WorkBuddy 客户端自身的接口（非官方开放 API），上游调整时可能需要跟着调整。详见[风险提示](docs/README/01-风险提示.md)与[已知限制](docs/README/06-已知限制.md)。
 
-### 方式二：从 GitHub URL 安装
+## 快速开始
 
-Alma → 设置 → 插件 → 安装 → 填入：
+前置：一个可用的 WorkBuddy 账号；支持 `provider` 类型插件的 Alma 桌面版；本机有可供本地代理使用的 `node`（或宿主自带运行时）。
 
-```
-https://github.com/087xiaoqian/alma-workbuddy-provider
-```
+```text
+方式 A：GitHub URL 安装（当前推荐）
+  设置 → 插件 → 安装 → 填入：
+  https://github.com/087xiaoqian/alma-workbuddy-provider
 
-### 方式三：手动安装
-
-把仓库中的 `manifest.json`、`main.js`、`proxy.mjs`、`transport.js` 放到 Alma 插件目录的一个子文件夹里（如 `workbuddy-provider`）。Windows 下默认是：
-
-```
-C:\Users\<你的用户名>\.config\alma\plugins\workbuddy-provider\
+方式 B：手动安装
+  把 manifest.json、main.js、proxy.mjs、transport.js 放到：
+  Windows: C:\Users\<你的用户名>\.config\alma\plugins\workbuddy-provider\
+  然后在 设置 → 插件 点击「刷新」，确认权限 providers:manage 已授予。
 ```
 
-然后到 设置 → 插件 点击「刷新」，确认插件权限 `providers:manage` 已授予。
+安装、更新或卸载后，在**设置 → 插件**刷新（或重启宿主）。登录与账号管理有两个入口：输入框下方的**状态栏项「登录 WorkBuddy」**，以及**设置 → 提供商 → WorkBuddy →「登录」**。
 
-## 登录与使用
+首次使用建议先选带 `免费` 标签的模型（如活动期内的 `Deepseek-V4.1-Flash`）验证链路。价格标签每 10 分钟跟随上游目录缓存刷新一次，活动到期后自动恢复显示原价倍率。
 
-1. 安装激活后，有两种登录入口任选其一：
-   - **输入框下方状态栏**：点击 `登录 WorkBuddy` → 选择区域（国际版 `workbuddy.ai` / 国际版 `codebuddy.ai` / 国内版 `codebuddy.cn`）→ 浏览器打开授权页确认登录；
-   - **设置页**：设置 → 提供商 → 找到 `WorkBuddy` → 点击「登录」按钮，同样完成 OAuth 授权。
-2. 登录成功后，打开模型选择器就能看到 **WorkBuddy** 分组里的模型（带积分倍率标签）。
-3. 想切换账号区域或退出登录：点击状态栏的 `WorkBuddy（…）` 项 → 选择对应操作。
+### 受支持的宿主范围
 
-## 注意与风险
+- 宿主版本：支持 `provider` 类型插件（`context.providers.register`）并带有 `manifest.json` 校验的 Alma 版本；`engines.alma` 声明为 `>=0.1.0`，建议在最新桌面版上运行。
+- 插件入口为编译好的 `main.js`，无需构建环境即可安装运行；提供源码 `main.ts` 供自行构建。
+- 已在 Windows 真机验证：浏览器 OAuth 登录、流式对话、工具调用、模型倍率标签均正常。
 
-- **非官方接口**：本插件调的是 WorkBuddy 客户端使用的接口，并非开放给第三方的官方 API。上游一旦收紧限制（例如加强客户端校验），接口可能失效。账号额度是你自己的，请自行评估风险。
-- **积分扣费**：除模型名标注「免费」的活动外，调用会按上游倍率**真实消耗你自己账号的积分**。
-- **套餐限制**：个人免费版账号调用部分模型（如部分 `gpt-*` 型号）会被上游以 `model_tier` 错误拒绝，插件会把原因原样返回，换模型即可。
-- **隐私与存储**：token 保存在本机 Alma 的插件存储目录（`plugin-storage/workbuddy-provider/credentials.json`，权限设为仅当前用户可读写），不会外传。代理只监听 `127.0.0.1`，外部机器无法访问。
+## 功能一览
 
-## 环境变量（可选）
-
-| 变量 | 作用 | 默认值 |
+| 功能 | 说明 | 详细文档 |
 | --- | --- | --- |
-| `WORKBUDDY_PROXY_PORT` | 本地代理端口（固定端口便于多实例复用） | `17992`（写死在插件入口） |
-| `WORKBUDDY_CN_BASE` | 自定义国内网关（上游插件支持的白名单域名） | 空（内置 `https://copilot.tencent.com`） |
-| `WORKBUDDY_NODE` | 指定运行 `proxy.mjs` 的 node 可执行文件路径 | 自动探测 |
+| 内置 OAuth 登录 | 申请授权链接、浏览器确认、轮询换取凭据；登录会话不落盘、10 分钟超时，不依赖其它客户端 | [功能特性](docs/README/02-功能特性.md#登录与账号) |
+| 国内版与国际版 | 国内版 `codebuddy.cn`、国际版 `workbuddy.ai` / `codebuddy.ai` 并行支持，可同时登录、切换区域 | [功能特性](docs/README/02-功能特性.md#登录与账号) |
+| 令牌自动刷新 | 剩余有效期不足 2 分钟自动刷新并写回本地；边缘鉴权拒绝时强制刷新重试一次 | [工作原理](docs/README/03-工作原理.md) |
+| 倍率标签 | 模型名后显示 `×倍率`、免费活动显示 `免费`、活动折扣显示 `折后 ×…`，按活动有效期实时判定 | [功能特性](docs/README/02-功能特性.md#模型与价格) |
+| 目录与能力同步 | 自动同步模型 ID、上下文窗口、最大输出、工具调用/图片/推理档位能力 | [功能特性](docs/README/02-功能特性.md#模型与价格) |
+| 对话与工具调用 | 走宿主标准 OpenAI 兼容链路，支持流式与非流式；上游渠道校验拒绝时自动按阶梯重试 | [工作原理](docs/README/03-工作原理.md) |
+| 状态栏管理入口 | 输入框下方显示登录状态，一键登录、切换账号区域、退出登录 | [功能特性](docs/README/02-功能特性.md) |
 
-数据目录：Alma 插件存储目录（通过环境变量传给代理）；未设置时退回 `~/.workbuddy-alma-provider`。
+更多能力与细节见[功能特性](docs/README/02-功能特性.md)。
 
-## 开发与构建
+## 文档索引
 
-本仓库同时提供源码与编译产物：
+各项能力的完整说明按章节放在 `docs/README/`，点击标题即可跳转：
 
-- `main.ts` → 编译为 `main.js`（`manifest.json` 指向 `main.js`）
-- `proxy.mjs` → 本地代理（直接运行，无需编译）
-- `transport.js` → 打包好的上游协议传输层（**已提交进仓库**，普通用户安装后无需构建）
+**入门与安全**
 
-修改 `main.ts` 后：
+- [风险提示](docs/README/01-风险提示.md) — 非官方接口风险与账号评估
+- [安装与配置](docs/README/04-安装与配置.md) — 版本要求、三种安装方式、环境变量与数据文件说明
+- [已知限制](docs/README/06-已知限制.md) — 套餐档位、型号不可用、限流与网络边界
+- [免责声明](#免责声明) — 账号风险与使用边界
 
-```bash
-bun build main.ts --target node --format esm --outfile main.js
-```
+**核心功能**
 
-维护者若想同步更新上游协议代码（仅在维护者机器上需要装一次 `dsh-connect-workbuddy` 用于提取代码）：
+- [功能特性](docs/README/02-功能特性.md) — 登录、多区域账号、价格标签、模型能力的完整说明
+- [工作原理](docs/README/03-工作原理.md) — 整体结构、协议传输层来源与自包含说明、失败重试顺序
 
-```bash
-# 需要 bun 与 node
-node scripts/build-transport.mjs
-```
+**进阶与项目**
 
-该脚本会从 `~/.dsh/profiles/*/node_modules/dsh-connect-workbuddy/lib/host-heartbeat-*.js` 提取所需模块打包，并自动写入版权声明。若上游新版本改了内部导出名，请同步调整脚本里的映射。用户安装/使用本插件不需要执行这一步。
+- [开发](docs/README/05-开发.md) — 目录结构、本地调试、代理接口表、入口编译与协议层同步
+- [更新日志](CHANGELOG.md) — 版本变更记录
 
-## 致谢与许可
+第三方代码合规说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，许可证见下方。
 
-- [`dsh-connect-workbuddy`](https://github.com/dingminhua/dsh-connect-workbuddy)（MIT，Copyright (c) 2026 LaoDing）：上游协议传输代码来源，相关许可全文见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
-- [`Alma`](https://github.com/yetone/alma)：插件平台。
+## 平台支持
 
-本插件自身代码采用 **MIT License**（见 [LICENSE](./LICENSE)）。与 `dsh-connect-workbuddy` 官方无隶属关系。
+Windows 为主要开发与验证平台；macOS、Linux 按同样的回环代理 + Node 运行机制工作，但暂未做逐一真机验证。各平台差异主要在本地代理所使用的 Node 运行时探测顺序与凭据文件权限（Windows 下继承目录权限），详见[安装与配置](docs/README/04-安装与配置.md)。
+
+## 免责声明
+
+本项目**仅供个人学习和研究使用**，第三方接入存在账号或功能受限、**账号封禁**等风险；能够正常调用、正常扣费不代表获得官方授权。因使用本项目产生的后果由使用者自行承担，作者不对任何直接或间接损失负责。
+本项目与腾讯、WorkBuddy 均无关联，未获其授权或认可。
+
+## 许可证
+
+[MIT](LICENSE) · Copyright (c) 2026 087xiaoqian
+
+协议传输层代码在构建期由 MIT 许可的开源项目打包而来，版权声明与许可全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。本项目与上游项目官方无隶属关系。

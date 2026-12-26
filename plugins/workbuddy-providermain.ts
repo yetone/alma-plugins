@@ -44,7 +44,7 @@ async function proxyHealth(port: number): Promise<any | null> {
     if (!r.ok) return null
     const j: any = await r.json().catch(() => null)
     if (!j || j.service !== 'workbuddy-proxy') return null
-    // Only adopt a v2 standalone proxy; an old v1 (DSH-based) one would be wrong here.
+    // Only adopt a v2 standalone proxy; an older incompatible instance must not be reused.
     return j.version === 2 ? j : null
   } catch {
     return null
@@ -272,7 +272,7 @@ export async function activate(context: any) {
   const registration = context.providers.register({
     id: PROVIDER_ID,
     name: 'WorkBuddy',
-    description: '本机登录的 WorkBuddy 模型（OAuth 登录，无需 DeepSeek Harness）',
+    description: '本机登录的 WorkBuddy 模型（内置 OAuth 登录）',
     authType: 'oauth',
     sdkType: 'openai-compatible',
     isAuthenticated: async () => {

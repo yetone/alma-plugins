@@ -261,7 +261,7 @@ async function activate(context) {
   const registration = context.providers.register({
     id: PROVIDER_ID,
     name: "WorkBuddy",
-    description: "本机登录的 WorkBuddy 模型（OAuth 登录，无需 DeepSeek Harness）",
+    description: "本机登录的 WorkBuddy 模型（内置 OAuth 登录）",
     authType: "oauth",
     sdkType: "openai-compatible",
     isAuthenticated: async () => {
