@@ -4,7 +4,7 @@ The palettes in `main.js` are adapted from the VS Code themes below. Each one is
 
 ## Red (VS Code built-in theme)
 
-- Used by: Eye-Protect Red Dark
+- Used by: Eye-Protect Dark
 - Source: https://github.com/microsoft/vscode/tree/main/extensions/theme-red
 - Notice, from the repository's `LICENSE.txt`:
 
@@ -12,7 +12,7 @@ The palettes in `main.js` are adapted from the VS Code themes below. Each one is
 
 ## Red Rose Ladybug (LizRomero.red-rose-ladybugtheme 1.0.2)
 
-- Used by: Eye-Protect Red Light (Ladybug)
+- Used by: Eye-Protect Light
 - Source: https://marketplace.visualstudio.com/items?itemName=LizRomero.red-rose-ladybugtheme
 - Notice, from the extension's `LICENSE.txt`:
 

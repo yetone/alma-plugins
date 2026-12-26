@@ -8,8 +8,8 @@ Red color themes for Alma: one dark and one light.
 
 | Theme | Type | Palette source |
 |-------|------|----------------|
-| Eye-Protect Red Dark | dark | Red, built into [VS Code](https://github.com/microsoft/vscode/tree/main/extensions/theme-red) |
-| Eye-Protect Red Light (Ladybug) | light | [Red Rose Ladybug](https://marketplace.visualstudio.com/items?itemName=LizRomero.red-rose-ladybugtheme) |
+| Eye-Protect Dark | dark | Red, built into [VS Code](https://github.com/microsoft/vscode/tree/main/extensions/theme-red) |
+| Eye-Protect Light | light | [Red Rose Ladybug](https://marketplace.visualstudio.com/items?itemName=LizRomero.red-rose-ladybugtheme) |
 
 ## Differences from the originals
 

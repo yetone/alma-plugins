@@ -4,7 +4,7 @@
 const palettes = [
   {
     // VS Code built-in "Red" (Microsoft, MIT)
-    name: 'dark', displayName: 'Eye-Protect Red Dark', type: 'dark',
+    name: 'dark', displayName: 'Eye-Protect Dark', type: 'dark',
     bg: '#390000', fg: '#f8f8f8', card: '#300000', sidebar: '#330000',
     surface: '#580000', hover: '#770000', border: '#772222',
     primary: '#ff6666', onPrimary: '#220000', muted: '#cc9999',
@@ -13,7 +13,7 @@ const palettes = [
   },
   {
     // LizRomero.red-rose-ladybugtheme (MIT)
-    name: 'light-ladybug', displayName: 'Eye-Protect Red Light (Ladybug)', type: 'light',
+    name: 'light-ladybug', displayName: 'Eye-Protect Light', type: 'light',
     bg: '#fff6f7', fg: '#3d0a0d', card: '#ffffff', sidebar: '#fff0f2',
     surface: '#ffe5ec', hover: '#ffe2e2', border: '#ffccd5',
     primary: '#e31414', onPrimary: '#ffffff', muted: '#a4133c',
