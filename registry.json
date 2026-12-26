@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-26T05:45:23Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -12,8 +12,14 @@
                 "name": "Alma Team",
                 "email": "hello@alma.now"
             },
-            "type": ["tool"],
-            "tags": ["example", "starter", "tool"],
+            "type": [
+                "tool"
+            ],
+            "tags": [
+                "example",
+                "starter",
+                "tool"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/hello-world",
             "downloads": 0,
@@ -29,8 +35,15 @@
                 "name": "Alma Team",
                 "email": "hello@alma.now"
             },
-            "type": ["ui"],
-            "tags": ["tokens", "cost", "status-bar", "utility"],
+            "type": [
+                "ui"
+            ],
+            "tags": [
+                "tokens",
+                "cost",
+                "status-bar",
+                "utility"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/token-counter",
             "downloads": 0,
@@ -46,8 +59,16 @@
                 "name": "Alma Team",
                 "email": "hello@alma.now"
             },
-            "type": ["theme"],
-            "tags": ["theme", "catppuccin", "pastel", "dark", "light"],
+            "type": [
+                "theme"
+            ],
+            "tags": [
+                "theme",
+                "catppuccin",
+                "pastel",
+                "dark",
+                "light"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/catppuccin-theme",
             "homepage": "https://github.com/catppuccin/catppuccin",
@@ -64,8 +85,15 @@
                 "name": "Alma Team",
                 "email": "hello@alma.now"
             },
-            "type": ["transform"],
-            "tags": ["prompt", "enhancement", "transform", "ai"],
+            "type": [
+                "transform"
+            ],
+            "tags": [
+                "prompt",
+                "enhancement",
+                "transform",
+                "ai"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/prompt-enhancer",
             "downloads": 0,
@@ -81,8 +109,16 @@
                 "name": "Alma Team",
                 "email": "hello@alma.now"
             },
-            "type": ["ui"],
-            "tags": ["tools", "monitor", "statistics", "status-bar", "debugging"],
+            "type": [
+                "ui"
+            ],
+            "tags": [
+                "tools",
+                "monitor",
+                "statistics",
+                "status-bar",
+                "debugging"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/tool-monitor",
             "downloads": 0,
@@ -97,8 +133,17 @@
             "author": {
                 "name": "Alma Community"
             },
-            "type": ["provider"],
-            "tags": ["openai", "codex", "chatgpt", "oauth", "gpt-5", "provider"],
+            "type": [
+                "provider"
+            ],
+            "tags": [
+                "openai",
+                "codex",
+                "chatgpt",
+                "oauth",
+                "gpt-5",
+                "provider"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/openai-codex-auth",
             "downloads": 0,
@@ -113,8 +158,19 @@
             "author": {
                 "name": "Alma Community"
             },
-            "type": ["provider"],
-            "tags": ["cursor", "oauth", "proxy", "grpc", "claude", "gpt", "gemini", "provider"],
+            "type": [
+                "provider"
+            ],
+            "tags": [
+                "cursor",
+                "oauth",
+                "proxy",
+                "grpc",
+                "claude",
+                "gpt",
+                "gemini",
+                "provider"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/cursor-auth",
             "downloads": 0,
@@ -129,8 +185,16 @@
             "author": {
                 "name": "Alma Community"
             },
-            "type": ["provider"],
-            "tags": ["xai", "grok", "supergrok", "oauth", "provider"],
+            "type": [
+                "provider"
+            ],
+            "tags": [
+                "xai",
+                "grok",
+                "supergrok",
+                "oauth",
+                "provider"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/xai-grok-auth",
             "downloads": 0,
@@ -147,10 +211,43 @@
                 "url": "https://nowledge-labs.ai"
             },
             "homepage": "https://mem.nowledge.co",
-            "type": ["tool"],
-            "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
+            "type": [
+                "tool"
+            ],
+            "tags": [
+                "memory",
+                "knowledge",
+                "recall",
+                "graph",
+                "local-first"
+            ],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "workbuddy-provider",
+            "name": "WorkBuddy 模型接入",
+            "version": "1.0.0",
+            "description": "Expose locally signed-in WorkBuddy models in Alma as a model provider (requires DSH plugin dsh-connect-workbuddy), showing credit multipliers next to model names",
+            "author": {
+                "name": "087xiaoqian",
+                "url": "https://github.com/087xiaoqian"
+            },
+            "homepage": "https://github.com/087xiaoqian/alma-workbuddy-provider",
+            "type": [
+                "provider"
+            ],
+            "tags": [
+                "workbuddy",
+                "provider",
+                "model",
+                "deepseek-harness"
+            ],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/workbuddy-provider",
             "downloads": 0,
             "rating": 0,
             "featured": false
