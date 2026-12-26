@@ -1,0 +1,17 @@
+{
+    "id": "eye-protect-red",
+    "name": "Eye-Protect Red",
+    "version": "1.0.0",
+    "description": "Red dark and light themes for Alma",
+    "author": {
+        "name": "kargnas",
+        "url": "https://github.com/kargnas"
+    },
+    "main": "main.js",
+    "engines": {
+        "alma": ">=0.1.0"
+    },
+    "type": "theme",
+    "keywords": ["theme", "dark", "light", "red", "eye-protect"],
+    "activationEvents": ["onStartup"]
+}
