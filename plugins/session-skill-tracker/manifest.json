@@ -1,0 +1,35 @@
+{
+  "id": "session-skill-tracker",
+  "name": "会话 Skills & Tools",
+  "description": "悬停查看用量，点击查看 Skill 目录、本机候选工具定义和本会话调用。",
+  "author": {"name": "Stxr", "url": "https://github.com/Stxr"},
+  "repository": "https://github.com/Stxr/alma-session-skill-tracker",
+  "homepage": "https://github.com/Stxr/alma-session-skill-tracker#readme",
+  "keywords": ["skills", "tools", "tokens", "status-bar"],
+  "version": "1.4.0",
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "ui",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "chat:read",
+    "network:localhost",
+    "ui:webview"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "summary",
+        "title": "查询会话 Skill 统计"
+      },
+      {
+        "id": "open",
+        "title": "打开 Skills 和 Tools 用量"
+      }
+    ]
+  }
+}
