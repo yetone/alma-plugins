@@ -230,8 +230,8 @@
         {
             "id": "workbuddy-provider",
             "name": "WorkBuddy 模型接入",
-            "version": "1.0.0",
-            "description": "Expose locally signed-in WorkBuddy models in Alma as a model provider (requires DSH plugin dsh-connect-workbuddy), showing credit multipliers next to model names",
+            "version": "2.0.0",
+            "description": "Expose WorkBuddy models in Alma as a model provider: built-in OAuth sign-in (no DeepSeek Harness needed), credit multipliers shown next to model names",
             "author": {
                 "name": "087xiaoqian",
                 "url": "https://github.com/087xiaoqian"
