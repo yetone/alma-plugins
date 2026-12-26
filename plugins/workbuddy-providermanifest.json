@@ -1,0 +1,20 @@
+{
+  "id": "workbuddy-provider",
+  "name": "WorkBuddy 模型接入",
+  "version": "2.0.0",
+  "description": "把 WorkBuddy 模型接入 Alma 作为模型提供商：内置 OAuth 登录，无需 DeepSeek Harness；模型名旁显示积分倍率。",
+  "author": { "name": "087xiaoqian" },
+  "homepage": "https://github.com/087xiaoqian/alma-workbuddy-provider",
+  "license": "MIT",
+  "keywords": ["workbuddy", "provider", "model"],
+  "main": "main.js",
+  "engines": { "alma": ">=0.1.0" },
+  "type": "provider",
+  "permissions": ["providers:manage"],
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "providers": [
+      { "id": "workbuddy", "name": "WorkBuddy", "authType": "oauth" }
+    ]
+  }
+}
