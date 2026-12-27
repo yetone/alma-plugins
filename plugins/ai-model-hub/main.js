@@ -1,0 +1,696 @@
+// main.ts
+import { spawn } from "node:child_process";
+import * as path from "node:path";
+import * as os from "node:os";
+var PROXY_PORT = 17994;
+var HEALTH_TIMEOUT_MS = 1500;
+var OAUTH_TIMEOUT_MS = 11 * 60 * 1000;
+var PLATFORMS = [
+  { key: "wb-cn", providerId: "workbuddy", name: "WorkBuddy", short: "WB国内" },
+  { key: "wb-global", providerId: "workbuddy-global", name: "WorkBuddy 国际版", short: "WB国际" },
+  { key: "lingxi", providerId: "lingxi", name: "WPS 灵犀", short: "灵犀" },
+  { key: "mm-cn", providerId: "minimax", name: "MiniMax", short: "MM国内" },
+  { key: "mm-global", providerId: "minimax-global", name: "MiniMax 国际版", short: "MM国际" },
+  { key: "loomy", providerId: "loomy", name: "Loomy", short: "Loomy" },
+  { key: "zcode", providerId: "zcode", name: "ZCode（智谱）", short: "ZCode" },
+  { key: "zcode-intl", providerId: "zcode-intl", name: "ZCode 国际版", short: "ZCodeI" },
+  { key: "modelscope", providerId: "modelscope", name: "ModelScope (魔搭)", short: "魔搭" },
+  { key: "modelscope-intl", providerId: "modelscope-intl", name: "ModelScope 国际版", short: "魔搭I" },
+  { key: "qwenwork", providerId: "qwenwork", name: "千问办公", short: "千问" },
+  { key: "qwenwork-intl", providerId: "qwenwork-intl", name: "千问办公 (国际版)", short: "千问I" },
+  { key: "autoclaw", providerId: "autoclaw", name: "AutoClaw (智谱)", short: "AC" },
+  { key: "autoclaw-intl", providerId: "autoclaw-intl", name: "AutoClaw 国际版", short: "ACI" },
+  { key: "doubao", providerId: "doubao", name: "豆包", short: "豆包" }
+];
+var P_BY_KEY = Object.fromEntries(PLATFORMS.map((p) => [p.key, p]));
+function nodeCandidates() {
+  const list = [];
+  const env = process.env;
+  if (env.WORKBUDDY_NODE)
+    list.push(env.WORKBUDDY_NODE);
+  if (process.execPath && /node(\.exe)?$/i.test(process.execPath))
+    list.push(process.execPath);
+  if (process.execPath) {
+    const appDir = path.dirname(process.execPath);
+    list.push(path.join(appDir, "alma-server", "runtime", "node.exe"));
+    list.push(path.join(appDir, "resources", "runtime", "node.exe"));
+  }
+  list.push("node");
+  return list.filter((v, i, a) => v && a.indexOf(v) === i);
+}
+async function proxyHealth(port) {
+  if (!port)
+    return null;
+  try {
+    const ctrl = new AbortController;
+    const t = setTimeout(() => ctrl.abort(), HEALTH_TIMEOUT_MS);
+    const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (!r.ok)
+      return null;
+    const j = await r.json().catch(() => null);
+    return j && j.service === "ai-hub-proxy" ? j : null;
+  } catch {
+    return null;
+  }
+}
+async function startProxy(context) {
+  const storageDir = context.storagePath || path.join(os.homedir(), ".ai-model-hub-provider");
+  const legacyWbDir = path.join(path.dirname(storageDir), "workbuddy-provider");
+  if (await proxyHealth(PROXY_PORT))
+    return { port: PROXY_PORT, child: null };
+  const script = path.join(context.extensionPath, "proxy.mjs");
+  const bins = nodeCandidates();
+  let index = 0;
+  let lastErr;
+  return new Promise((resolve, reject) => {
+    const tryNext = () => {
+      if (index >= bins.length) {
+        reject(lastErr || new Error("no usable node runtime"));
+        return;
+      }
+      const bin = bins[index++];
+      let child;
+      try {
+        child = spawn(bin, [script], {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            AIHUB_PROXY_PORT: String(PROXY_PORT),
+            AIHUB_DATA_DIR: storageDir,
+            AIHUB_LEGACY_WB_DIR: legacyWbDir,
+            DSH_HOME: storageDir
+          }
+        });
+      } catch (e) {
+        lastErr = e;
+        setTimeout(tryNext, 50);
+        return;
+      }
+      let settled = false;
+      let out = "";
+      const finishFail = async (err) => {
+        if (settled)
+          return;
+        settled = true;
+        clearTimeout(timer);
+        lastErr = err;
+        try {
+          child.kill();
+        } catch {}
+        if (await proxyHealth(PROXY_PORT)) {
+          resolve({ port: PROXY_PORT, child: null });
+          return;
+        }
+        tryNext();
+      };
+      const timer = setTimeout(() => finishFail(new Error("proxy start timeout")), 15000);
+      child.stdout.on("data", (d) => {
+        if (settled)
+          return;
+        out += d.toString();
+        const m = /READY (\d+)/.exec(out);
+        if (m) {
+          settled = true;
+          clearTimeout(timer);
+          resolve({ port: Number(m[1]), child });
+        }
+      });
+      child.stderr.on("data", (d) => {
+        const line = d.toString().trim();
+        if (line)
+          context.logger.info(`[ai-hub] ${line}`);
+      });
+      child.on("exit", (code) => finishFail(new Error(`proxy exited with code ${code}`)));
+      child.on("error", (e) => finishFail(e));
+    };
+    tryNext();
+  });
+}
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var almaBase = () => process.env.ALMA_API_URL || "http://127.0.0.1:23001";
+async function pGet(baseUrl, platKey, action, force = false) {
+  const r = await fetch(`${baseUrl}/p/${platKey}/${action}${force ? "?force=1" : ""}`);
+  const j = await r.json().catch(() => null);
+  if (!r.ok || j && j.ok === false)
+    throw new Error(j?.error?.message || j?.error || `HTTP ${r.status}`);
+  return j;
+}
+async function pPost(baseUrl, platKey, action, body) {
+  const r = await fetch(`${baseUrl}/p/${platKey}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || j && j.ok === false)
+    throw new Error(j?.error?.message || j?.error || `HTTP ${r.status}`);
+  return j;
+}
+async function openInBrowser(ui, url) {
+  if (!url)
+    return false;
+  try {
+    const ok = await ui?.openExternal?.(url);
+  } catch {}
+  try {
+    const p = process.platform;
+    if (p === "win32") {
+      const c2 = spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
+      c2.on("error", () => {});
+      c2.unref();
+      return true;
+    }
+    if (p === "darwin") {
+      const c2 = spawn("open", [url], { detached: true, stdio: "ignore" });
+      c2.on("error", () => {});
+      c2.unref();
+      return true;
+    }
+    const c = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+    c.on("error", () => {});
+    c.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function activate(context) {
+  let proxy;
+  try {
+    proxy = await startProxy(context);
+    context.logger.info(`ai-hub proxy ready on 127.0.0.1:${proxy.port}`);
+  } catch (e) {
+    context.logger.error(`ai-hub proxy failed: ${e?.message || e}`);
+    return { dispose() {} };
+  }
+  const base = () => `http://127.0.0.1:${proxy.port}`;
+  const disposables = [];
+  let statusItem = null;
+  let claimItem = null;
+  let timer = null;
+  async function autoEnableModels(provId, platKey) {
+    try {
+      const pid = `plugin:${context.id}:${provId}`;
+      const listJ = await (await fetch(`${almaBase()}/api/models`)).json().catch(() => null);
+      const existing = Array.isArray(listJ?.data) ? listJ.data.filter((m) => m.providerId === pid).map((m) => m.id) : [];
+      const j = await pGet(base(), platKey, "models");
+      const ids = (j.models || []).map((m) => m.id);
+      const merged = Array.from(new Set([...existing, ...ids]));
+      if (!merged.length)
+        return;
+      await fetch(`${almaBase()}/api/providers/${encodeURIComponent(pid)}/models`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ models: merged })
+      });
+    } catch (e) {
+      context.logger.warn(`autoEnableModels failed: ${e?.message || e}`);
+    }
+  }
+  async function runPlatformLogin(platKey, method) {
+    const plat = P_BY_KEY[platKey];
+    const ui = context.ui || {};
+    try {
+      if (!method) {
+        const ch = await pGet(base(), platKey, "login-choices");
+        const choices = ch.choices || [];
+        const pickFrom = async (list) => {
+          if (ui.showQuickPick) {
+            const picked = await ui.showQuickPick(list, { title: `登录 ${plat.name} · 选择登录方式` });
+            return typeof picked === "string" ? list.find((c) => c.value === picked) || { value: picked } : picked;
+          }
+          return list[0];
+        };
+        if (choices.length === 1) {
+          const c0 = choices[0];
+          if (c0?.url) {
+            await openInBrowser(ui, c0.url);
+          }
+          method = c0?.then || c0?.value;
+        } else {
+          const picked = await pickFrom(choices);
+          if (picked === undefined)
+            return { success: false, error: "已取消" };
+          if (picked?.url) {
+            await openInBrowser(ui, picked.url);
+            ui.showNotification?.(`已在浏览器打开：${picked.url}`, { type: "info", duration: 8000 });
+            method = picked.then || picked.value;
+          } else
+            method = picked?.value;
+        }
+      }
+      if (method === "loomy-sms" || method.endsWith("-sms")) {
+        if (!ui.showInputBox)
+          return { success: false, error: "不支持输入框" };
+        const phone = await ui.showInputBox({ title: `登录 ${plat.name}`, prompt: "输入手机号（11 位中国大陆手机号，用于接收短信验证码）", placeholder: "13800000000" });
+        if (phone === undefined)
+          return { success: false, error: "已取消" };
+        const sent = await pPost(base(), platKey, "sms/send", { phone });
+        if (!sent?.ok) {
+          ui.showNotification?.(`${plat.name}发送验证码失败：${sent?.error || "未知错误"}`, { type: "error" });
+          return { success: false, error: sent?.error };
+        }
+        ui.showNotification?.(`${plat.name}验证码已发送，请查收手机短信。`, { type: "info" });
+        const code = await ui.showInputBox({ title: `登录 ${plat.name} · 输入验证码`, prompt: "输入收到的 6 位短信验证码", password: false });
+        if (code === undefined)
+          return { success: false, error: "已取消" };
+        const ver = await pPost(base(), platKey, "sms/verify", { flowId: sent.flowId, code });
+        if (ver?.ok) {
+          ui.showNotification?.(ver.message || `${plat.name}登录成功`, { type: "success" });
+          await autoEnableModels(plat.providerId, platKey);
+          await refreshStatus(true);
+          return { success: true };
+        }
+        ui.showNotification?.(`${plat.name}登录失败：${ver?.error || "未知错误"}`, { type: "error" });
+        return { success: false, error: ver?.error };
+      }
+      if (method === "modelscope-key") {
+        if (!ui.showInputBox)
+          return { success: false, error: "不支持输入框" };
+        const isIntl = platKey.endsWith("-intl");
+        const tokenUrl = isIntl ? "https://www.modelscope.ai/my/myaccesstoken" : "https://www.modelscope.cn/my/myaccesstoken";
+        const input = await ui.showInputBox({
+          title: `登录 ${plat.name} · 粘贴 API Key`,
+          prompt: `粘贴魔搭访问令牌（形如 ms-…）。还没有？去 ${tokenUrl} 生成 → 复制`,
+          placeholder: "ms-…",
+          password: true
+        });
+        if (input === undefined)
+          return { success: false, error: "已取消" };
+        const j = await pPost(base(), platKey, "login/paste", { input });
+        if (j?.ok) {
+          ui.showNotification?.(`${plat.name}：${j.message || "登录成功"}`, { type: "success" });
+          await autoEnableModels(plat.providerId, platKey);
+          await refreshStatus(true);
+          return { success: true };
+        }
+        ui.showNotification?.(`${plat.name}登录失败：${j?.error || "未知错误"}`, { type: "error" });
+        return { success: false, error: j?.error };
+      }
+      if (method === "doubao-cookie") {
+        if (!ui.showInputBox)
+          return { success: false, error: "不支持输入框" };
+        const input = await ui.showInputBox({
+          title: `登录 ${plat.name} · 粘贴 Cookie`,
+          prompt: "在浏览器登录 doubao.com 后，复制整段 Cookie（含 sessionid=…）或整段 Copy as cURL",
+          password: true
+        });
+        if (input === undefined)
+          return { success: false, error: "已取消" };
+        const j = await pPost(base(), platKey, "login/paste", { input });
+        if (j?.ok) {
+          ui.showNotification?.(`${plat.name}：${j.message || "登录成功"}`, { type: "success" });
+          await autoEnableModels(plat.providerId, platKey);
+          await refreshStatus(true);
+          return { success: true };
+        }
+        ui.showNotification?.(`${plat.name}登录失败：${j?.error || "未知错误"}`, { type: "error" });
+        return { success: false, error: j?.error };
+      }
+      if (method === "lingxi-paste") {
+        if (!ui.showInputBox)
+          return { success: false, error: "不支持输入框" };
+        const input = await ui.showInputBox({
+          title: `登录 ${plat.name} · 粘贴 wps_sid`,
+          prompt: "粘贴 wps_sid 的值或整段 Cookie（会自动解析）",
+          password: true
+        });
+        if (input === undefined)
+          return { success: false, error: "已取消" };
+        const j = await pPost(base(), platKey, "login/paste", { input });
+        if (j?.ok) {
+          ui.showNotification?.(`${plat.name}：${j.message || "登录成功"}`, { type: "success" });
+          await autoEnableModels(plat.providerId, platKey);
+          await refreshStatus(true);
+          return { success: true };
+        }
+        ui.showNotification?.(`${plat.name}登录失败：${j?.error || "未知错误"}`, { type: "error" });
+        return { success: false, error: j?.error };
+      }
+      const start = await pPost(base(), platKey, "login/start", { method });
+      if (start.verificationUri) {
+        await openInBrowser(ui, start.verificationUri);
+        ui.showNotification?.(start.message || `已打开 ${plat.name} 授权页，请在浏览器确认。`, { type: "info", duration: 15000 });
+      } else if (start.message) {
+        ui.showNotification?.(start.message, { type: "info", duration: 12000 });
+      }
+      const deadline = Date.now() + OAUTH_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        await sleep(2000);
+        try {
+          const j = await pPost(base(), platKey, "login/poll", { loginId: start.loginId });
+          if (j?.done) {
+            if (j.error) {
+              ui.showNotification?.(`${plat.name}登录失败：${j.error}`, { type: "error" });
+              return { success: false, error: j.error };
+            }
+            ui.showNotification?.(`${plat.name}：${j.message || "登录成功"}`, { type: "success" });
+            await autoEnableModels(plat.providerId, platKey);
+            await refreshStatus(true);
+            return { success: true };
+          }
+        } catch {}
+      }
+      return { success: false, error: "登录超时" };
+    } catch (e) {
+      const msg = String(e?.message || e);
+      context.ui?.showNotification?.(`${plat.name}登录异常：${msg}`, { type: "error" });
+      return { success: false, error: msg };
+    }
+  }
+  const modelToPlatKey = (modelStr) => {
+    if (!modelStr)
+      return null;
+    const m = String(modelStr);
+    if (!m.includes(context.id))
+      return null;
+    for (const plat of PLATFORMS) {
+      if (m.includes(`:${plat.providerId}:`) || m.startsWith(`${plat.providerId}:`))
+        return plat.key;
+    }
+    return null;
+  };
+  let lastShownPlatKey = undefined;
+  let lastShownBalanceText = "";
+  const currentPlatKey = async () => {
+    try {
+      const t = await context.chat?.getActiveThread?.();
+      return modelToPlatKey(t?.model);
+    } catch {
+      return null;
+    }
+  };
+  const refreshStatus = async (force = false) => {
+    const platKey = await currentPlatKey();
+    const plat = platKey ? P_BY_KEY[platKey] : null;
+    if (!plat) {
+      if (statusItem) {
+        statusItem.text = "";
+        statusItem.hide?.();
+      }
+      if (claimItem)
+        claimItem.hide?.();
+      return;
+    }
+    if (statusItem) {
+      statusItem.show?.();
+      const cached = menuCache[plat.key];
+      if (cached)
+        statusItem.text = `${plat.name} · ${cached.balStr}`;
+      else if (lastShownPlatKey === platKey && lastShownBalanceText)
+        statusItem.text = lastShownBalanceText;
+      statusItem.tooltip = `当前模型所属：${plat.name}（点击查看实时积分、领取签到或切换账号）`;
+    }
+    const st = await fetchPlatStatus(plat.key, force).catch(() => null);
+    if (!st)
+      return;
+    if (statusItem) {
+      statusItem.text = `${plat.name} · ${st.balStr}`;
+      lastShownPlatKey = platKey;
+      lastShownBalanceText = statusItem.text;
+    }
+    if (claimItem) {
+      if (st.claimable) {
+        claimItem.text = "领积分";
+        claimItem.tooltip = `${plat.name}今日有可领积分（点击领取）`;
+        claimItem.show?.();
+      } else
+        claimItem.hide?.();
+    }
+  };
+  const prewarmAll = async () => {
+    try {
+      const h = await proxyHealth(proxy.port);
+      if (!h?.platforms)
+        return;
+      const keys = PLATFORMS.filter((p) => h.platforms?.[p.key]?.signedIn).map((p) => p.key);
+      await Promise.all(keys.map((k) => fetchPlatStatus(k, false).catch(() => null)));
+    } catch {}
+  };
+  const claimOne = async (platKey) => {
+    try {
+      const j = await pPost(base(), platKey, "claim", {});
+      return j?.message || `${P_BY_KEY[platKey].name} 领取完成`;
+    } catch (e) {
+      return `${P_BY_KEY[platKey].name} 领取失败：${e?.message || e}`;
+    }
+  };
+  const claimAllClaimable = async () => {
+    const msgs = [];
+    for (const p of PLATFORMS) {
+      try {
+        const ck = await pGet(base(), p.key, "checkin", true);
+        if (ck?.claimable)
+          msgs.push(await claimOne(p.key));
+      } catch {}
+    }
+    context.ui?.showNotification?.(msgs.length ? msgs.join("；") : "今天没有可领取的积分了", { type: msgs.length ? "success" : "info", duration: 12000 });
+    await refreshStatus(true);
+  };
+  const fmtNum = (n) => Math.abs(n - Math.round(n)) < 0.005 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2);
+  const menuCache = {};
+  const unitOf = (k) => k === "lingxi" ? "智点" : k === "zcode" || k === "zcode-intl" ? "token" : "积分";
+  async function fetchPlatStatus(k, force = false) {
+    let balStr = "读取失败";
+    let claimable = false;
+    let checkKnown = false;
+    const [cRes, ckRes] = await Promise.allSettled([
+      pGet(base(), k, "credits", force),
+      pGet(base(), k, "checkin", force)
+    ]);
+    if (cRes.status === "fulfilled") {
+      const c = cRes.value;
+      if (typeof c?.total === "number")
+        balStr = `${fmtNum(c.total)} ${c.unit || unitOf(k)}`;
+    }
+    if (ckRes.status === "fulfilled") {
+      const ck = ckRes.value;
+      if (ck && typeof ck.claimable === "boolean") {
+        claimable = !!ck.claimable;
+        checkKnown = true;
+      }
+    }
+    const out = { balStr, claimable, checkKnown, at: Date.now() };
+    menuCache[k] = out;
+    return out;
+  }
+  const openMainMenu = async () => {
+    const ui = context.ui || {};
+    if (!ui.showQuickPick)
+      return;
+    let h = await proxyHealth(proxy.port);
+    const signedIn = PLATFORMS.filter((p) => !!h?.platforms?.[p.key]?.signedIn);
+    const signedInKeys = signedIn.map((p) => p.key);
+    const unsignedCount = PLATFORMS.length - signedIn.length;
+    const rows = signedIn.map((p) => {
+      const c = menuCache[p.key];
+      return {
+        plat: p,
+        balStr: c ? c.balStr : "点此刷新",
+        claimable: c ? c.claimable : false,
+        checkKnown: c ? c.checkKnown : false
+      };
+    });
+    rows.sort((a, b) => Number(b.claimable) - Number(a.claimable));
+    const options = [];
+    for (const r of rows) {
+      const stateText = r.claimable ? "✦ 今日可领 · 点击领取" : r.checkKnown ? r.claimable ? "" : "今日已领" : "点击刷新余额";
+      options.push({
+        label: r.plat.name,
+        detail: `${r.balStr}  ·  ${stateText}`,
+        value: `plat:${r.plat.key}`
+      });
+    }
+    options.push({ label: "刷新全部实时积分", value: "refresh-all" });
+    if (rows.some((r) => r.claimable)) {
+      options.push({ label: `一键领取全部可领积分（${rows.filter((r) => r.claimable).length} 个平台）`, value: "claim-all" });
+    }
+    options.push({
+      label: unsignedCount > 0 ? `登录平台…（${unsignedCount} 个未登录）` : "登录平台…",
+      value: "sub-login"
+    });
+    if (rows.length)
+      options.push({ label: `退出登录…（已登录 ${rows.length} 个）`, value: "sub-logout" });
+    const picked = await ui.showQuickPick(options, {
+      title: "多平台 AI 模型聚合 · 积分与账号",
+      placeholder: "点平台行即可刷新该平台余额 / 领取签到"
+    });
+    const val = typeof picked === "string" ? picked : picked?.value;
+    if (!val)
+      return;
+    if (val === "refresh-all") {
+      ui.showNotification?.("正在刷新所有平台积分…", { type: "info", duration: 2000 });
+      await Promise.all(signedInKeys.map((k) => fetchPlatStatus(k, true).catch(() => null)));
+      await refreshStatus(true);
+      return openMainMenu();
+    }
+    if (val === "claim-all") {
+      await claimAllClaimable();
+      return openMainMenu();
+    }
+    if (val.startsWith("plat:")) {
+      const k = val.slice(5);
+      const p = P_BY_KEY[k];
+      let st;
+      try {
+        st = await fetchPlatStatus(k, true);
+      } catch {
+        st = { balStr: "读取失败", claimable: false, checkKnown: false, at: Date.now() };
+      }
+      if (st.claimable) {
+        const msg = await claimOne(k);
+        ui.showNotification?.(msg, { type: "success", duration: 8000 });
+        try {
+          await fetchPlatStatus(k, true);
+        } catch {}
+      } else {
+        ui.showNotification?.(`${p.name}：${st.balStr}${st.checkKnown ? st.claimable ? "" : " · 今日已领" : ""}`, { type: "info", duration: 4000 });
+      }
+      await refreshStatus(true);
+      return openMainMenu();
+    }
+    const signedOutKeys = PLATFORMS.filter((p) => !signedInKeys.includes(p.key)).map((p) => p.key);
+    if (val === "sub-login") {
+      const s2 = await ui.showQuickPick(signedOutKeys.map((k2) => ({ label: P_BY_KEY[k2].name, detail: "点击开始登录", value: k2 })), { title: "选择要登录的平台" });
+      const k = typeof s2 === "string" ? s2 : s2?.value;
+      if (k)
+        await runPlatformLogin(k);
+      await refreshStatus(true);
+      return openMainMenu();
+    }
+    if (val === "sub-logout") {
+      const s2 = await ui.showQuickPick(signedInKeys.map((k2) => ({ label: P_BY_KEY[k2].name, detail: "点击退出此平台登录", value: k2 })), { title: "选择要退出的平台" });
+      const k = typeof s2 === "string" ? s2 : s2?.value;
+      if (k) {
+        const ok = await ui.showConfirmDialog?.(`确定退出 ${P_BY_KEY[k].name} 登录吗？`, { title: "退出登录" });
+        if (ok !== false) {
+          await pPost(base(), k, "logout", {});
+          delete menuCache[k];
+          await refreshStatus(true);
+        }
+      }
+      return openMainMenu();
+    }
+  };
+  for (const plat of PLATFORMS) {
+    const fetchModels = async () => {
+      try {
+        return (await pGet(base(), plat.key, "models")).models || [];
+      } catch (e) {
+        context.logger.warn(`models ${plat.key}: ${e?.message || e}`);
+        return [];
+      }
+    };
+    disposables.push(context.providers.register({
+      id: plat.providerId,
+      name: plat.name,
+      description: `${plat.name} 模型（多平台聚合插件）`,
+      authType: "oauth",
+      sdkType: "openai-compatible",
+      isAuthenticated: async () => {
+        let h = await proxyHealth(proxy.port);
+        if (!h) {
+          try {
+            proxy = await startProxy(context);
+            h = await proxyHealth(proxy.port);
+          } catch {
+            return false;
+          }
+        }
+        return !!h?.platforms?.[plat.key]?.signedIn;
+      },
+      authenticate: async () => runPlatformLogin(plat.key),
+      logout: async () => {
+        await pPost(base(), plat.key, "logout", {});
+        await refreshStatus(true);
+      },
+      getModels: fetchModels,
+      fetchModels,
+      getSDKConfig: async () => ({ apiKey: "ai-hub-local", baseURL: `${base()}/v1`, headers: { "X-AIHub-Platform": plat.key } })
+    }));
+  }
+  setTimeout(async () => {
+    for (const plat of PLATFORMS) {
+      try {
+        const h = await proxyHealth(proxy.port);
+        if (h?.platforms?.[plat.key]?.signedIn)
+          await autoEnableModels(plat.providerId, plat.key);
+      } catch {}
+    }
+  }, 3000).unref?.();
+  try {
+    const cmd = context.commands?.register?.("manage", { title: "多平台 AI 积分与账号管理", description: "查看实时积分、领取签到、登录或退出平台", handler: openMainMenu });
+    const claimCmd = context.commands?.register?.("claimAll", { title: "一键领取各平台积分", description: "领取所有已登录平台今日可领的积分", handler: claimAllClaimable });
+    disposables.push(cmd, claimCmd);
+    statusItem = context.ui?.createStatusBarItem?.({ id: "ai-hub-status", alignment: "left", priority: 20 });
+    if (statusItem) {
+      statusItem.text = "AI 积分";
+      statusItem.command = `${context.id}.manage`;
+      statusItem.show?.();
+    }
+    claimItem = context.ui?.createStatusBarItem?.({ id: "ai-hub-claim", alignment: "left", priority: 21 });
+    if (claimItem) {
+      claimItem.text = "领积分";
+      claimItem.command = `${context.id}.claimCurrent`;
+      claimItem.hide?.();
+    }
+    const claimCurrentCmd = context.commands?.register?.("claimCurrent", { title: "领取当前平台积分", handler: async () => {
+      const k = await currentPlatKey();
+      if (k) {
+        const msg = await claimOne(k);
+        context.ui?.showNotification?.(msg, { type: "success", duration: 8000 });
+      }
+      await refreshStatus(true);
+    } });
+    disposables.push(claimCurrentCmd);
+    refreshStatus(true);
+    setTimeout(() => {
+      prewarmAll().catch(() => {});
+    }, 1500).unref?.();
+    let lastCreditPollAt = 0;
+    timer = setInterval(async () => {
+      const k = await currentPlatKey();
+      const now = Date.now();
+      if (k !== lastShownPlatKey || now - lastCreditPollAt >= 60000) {
+        lastCreditPollAt = now;
+        await refreshStatus(true);
+      }
+    }, 3000);
+    try {
+      for (const hk of ["thread.activated", "app.ready"]) {
+        const sub = context.events?.on?.(hk, async () => {
+          await refreshStatus(true);
+          prewarmAll().catch(() => {});
+        });
+        if (sub)
+          disposables.push(sub);
+      }
+    } catch {}
+  } catch {}
+  return {
+    dispose() {
+      try {
+        timer && clearInterval(timer);
+      } catch {}
+      try {
+        statusItem?.dispose?.();
+      } catch {}
+      try {
+        claimItem?.dispose?.();
+      } catch {}
+      for (const d of disposables)
+        try {
+          d?.dispose?.();
+        } catch {}
+      try {
+        if (proxy?.child)
+          proxy.child.kill();
+      } catch {}
+    }
+  };
+}
+export {
+  activate
+};

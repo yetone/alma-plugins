@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-27T12:00:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,23 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "ai-model-hub",
+            "name": "多平台 AI 模型聚合",
+            "version": "1.8.1",
+            "description": "把 WorkBuddy、WPS 灵犀、MiniMax Code、Loomy、ZCode、ModelScope 魔搭、千问办公、AutoClaw、豆包等平台的模型接进 Alma：内置登录、模型倍率标签、状态栏实时积分与一键签到领积分。",
+            "author": {
+                "name": "087xiaoqian"
+            },
+            "homepage": "https://github.com/087xiaoqian/alma-workbuddy-provider",
+            "type": ["provider"],
+            "tags": ["workbuddy", "lingxi", "minimax", "zcode", "modelscope", "qwenwork", "autoclaw", "doubao", "credits", "daily-checkin", "provider"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/ai-model-hub",
             "downloads": 0,
             "rating": 0,
             "featured": false
