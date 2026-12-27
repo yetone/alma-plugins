@@ -1,0 +1,1 @@
+{ "name": "alma-local-model", "version": "1.0.1", "private": true, "type": "module", "license": "MIT", "scripts": { "test": "node --test tests/*.test.mjs" } }

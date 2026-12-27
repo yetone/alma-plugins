@@ -1,0 +1,29 @@
+{
+  "id": "alma-local-model",
+  "name": "Alma Local Model",
+  "version": "1.0.1",
+  "description": "One model entry, \"current\", that always follows whatever your local server (Strata, or another OpenAI-compatible server) has loaded: real name and context size, no manual refresh.",
+  "author": { "name": "Ayshinko", "url": "https://github.com/Ayshinko" },
+  "homepage": "https://github.com/Ayshinko/alma-local-model",
+  "repository": "https://github.com/Ayshinko/alma-local-model",
+  "license": "MIT",
+  "main": "main.js",
+  "engines": { "alma": ">=0.1.0" },
+  "type": "provider",
+  "permissions": ["network:localhost", "network:fetch", "settings:read", "providers:manage"],
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "providers": [{ "id": "local", "name": "Local Model", "authType": "none" }],
+    "configuration": {
+      "title": "Alma Local Model",
+      "properties": {
+        "url": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080/v1",
+          "description": "Base URL of the local OpenAI-compatible server, with /v1"
+        }
+      }
+    }
+  },
+  "keywords": ["local", "strata", "openai-compatible", "context window", "provider"]
+}
