@@ -1,5 +1,6 @@
 // Alma calls getModels() whenever it needs a model's context size, so asking the server right there is enough:
-// no timer and no background process. The id stays "current", so chats and bots never need to be changed.
+// no timer and no background process. Opening a chat or sending a message also asks, so the name in Alma's model list
+// follows as well. The id stays "current", so chats and bots never need to be changed.
 const ALIAS = 'current';
 const DEFAULT_URL = 'http://127.0.0.1:8080/v1';
 const FRESH_MS = 2000; // Alma asks several times in one turn: ask the server once
@@ -28,6 +29,21 @@ export async function activate(context) {
     let askedAt = 0;
     let askedUrl = '';
     let asking = null;
+    let shown = null; // the name Alma's model list was last told about
+
+    const label = () => `${ALIAS} · ${online ? last.id : 'not running'}`;
+
+    /**
+     * Alma keeps the names in its model list until a provider is added or removed, and has no call to refresh them. So add
+     * an empty provider and remove it at once: the real one stays registered, and running chats are not disturbed.
+     */
+    function redraw() {
+        const none = async () => { throw new Error('placeholder'); };
+        context.providers.register({
+            id: 'refresh', name: 'Local Model', authType: 'none', sdkType: 'openai-compatible',
+            isAuthenticated: async () => false, getModels: async () => [], getSDKConfig: none,
+        }).dispose();
+    }
 
     async function ask() {
         const base = url();
@@ -47,6 +63,8 @@ export async function activate(context) {
             context.logger.info(`${found.id}, context ${found.context ?? 'unknown'}`);
             await context.storage.local.set('last', found);
         }
+        if (shown !== null && shown !== label()) redraw();
+        shown = label();
     }
     const refresh = () => (asking ??= ask().finally(() => { asking = null; }));
 
@@ -54,7 +72,7 @@ export async function activate(context) {
         await refresh();
         const model = {
             id: ALIAS,
-            name: `${ALIAS} · ${online ? last.id : 'not running'}`,
+            name: label(),
             capabilities: {
                 streaming: true,
                 functionCalling: true,
@@ -86,5 +104,8 @@ export async function activate(context) {
         getModels,
         getSDKConfig: async () => ({ apiKey: 'local', baseURL: url(), fetch: send }),
     });
-    return { dispose: () => provider?.dispose?.() };
+    // Not awaited by Alma's turn: a slow or stopped server must not hold up a message.
+    const look = () => { refresh().catch((e) => context.logger.warn(`refresh failed: ${e?.message ?? e}`)); };
+    const hooks = ['thread.activated', 'chat.message.willSend'].map((name) => context.events.on(name, look));
+    return { dispose: () => { for (const d of [...hooks, provider]) d?.dispose?.(); } };
 }

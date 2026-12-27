@@ -6,7 +6,7 @@ One model entry in [Alma](https://alma.now), `current`, that always follows what
 
 Without it, a local model in Alma has a fixed name and a fixed context size. After every swap you fetch the list again, select the new name in every chat and bot, or chats get compacted too early or run past the model's limit.
 
-- **No background process.** Alma asks a plugin for the context size when it needs it; the plugin asks your server at that moment (at most once every 2 seconds).
+- **No background process.** The plugin asks your server when Alma needs the model, when you open a chat and when you send a message (at most once every 2 seconds). Right after a swap, the model list shows the old name until one of these happens.
 - **Bots keep `current`.** Nothing to select again after a swap.
 - **Image support** is read from the server when the server reports it.
 - No dependencies. It only talks to the address you set.
@@ -45,7 +45,7 @@ While the server is stopped, the name shows `not running` and the last context s
 
 没有它时，Alma 里的本地模型是写死的名字和上下文：每换一次模型，都要重新拉取列表，再给每个聊天和 bot 改选；不改的话，聊天会过早压缩，或者超出模型上限。
 
-- **没有后台程序**：Alma 需要上下文大小时会问插件，插件当场去问你的服务（最多 2 秒问一次）。
+- **没有后台程序**：Alma 需要模型信息、你打开聊天或发消息时，插件才去问你的服务（最多 2 秒问一次）。刚换完模型时，列表里会先显示旧名字，做了其中任何一件事后就会更新。
 - **bot 一直选 `current`**，换模型后不用改。
 - **看图能力**：服务报了就自动识别。
 - 没有依赖，只访问你设置的地址。

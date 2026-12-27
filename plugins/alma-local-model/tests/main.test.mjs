@@ -33,11 +33,18 @@ test('follows the server and sends the real name', async (t) => {
     t.mock.method(Date, 'now', () => now);
     const store = {};
     let def;
+    let redraws = 0;
+    const hooks = {};
     const plugin = await activate({
         settings: { get: () => `http://127.0.0.1:${server.address().port}/v1/` },
         storage: { local: { get: async (k, d) => store[k] ?? d, set: async (k, v) => { store[k] = v; } } },
-        logger: { info() {} },
-        providers: { register: (d) => { def = d; return { dispose() {} }; } },
+        logger: { info() {}, warn(m) { throw new Error(m); } },
+        events: { on: (name, fn) => { hooks[name] = fn; return { dispose() { delete hooks[name]; } }; } },
+        providers: { register: (d) => {
+            if (d.id === 'refresh') return { dispose() { redraws++; } };
+            def = d;
+            return { dispose() {} };
+        } },
     });
     const look = async () => { now += 5000; const [m] = await def.getModels(); return [m.id, m.name, m.contextWindow, m.capabilities.vision]; };
     assert.deepEqual(await look(), ['current', 'current · a', 131072, true]);
@@ -48,5 +55,16 @@ test('follows the server and sends the real name', async (t) => {
     assert.deepEqual(got, ['b']);
     models = null;
     assert.deepEqual(await look(), ['current', 'current · not running', 262144, true]);
+    assert.equal(redraws, 2); // a -> b -> not running; the first look needs none
+    await look();
+    assert.equal(redraws, 2);
+
+    models = strata('c', 65536);
+    now += 5000;
+    assert.equal(hooks['thread.activated'](), undefined); // returns at once
+    for (let i = 0; i < 100 && redraws < 3; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(redraws, 3);
+    assert.equal(store.last.id, 'c');
     plugin.dispose();
+    assert.deepEqual(hooks, {});
 });
