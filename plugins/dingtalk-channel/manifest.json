@@ -1,0 +1,43 @@
+{
+  "id": "dingtalk-channel",
+  "name": "DingTalk Channels",
+  "version": "1.0.0",
+  "description": "Connect multiple DingTalk apps (bots) to Alma as channels; allow chats and bind a bot per chat in Settings → Channels → Plugins.",
+  "author": {
+    "name": "page-xia",
+    "url": "https://github.com/page-xia"
+  },
+  "homepage": "https://github.com/page-xia/alma-dingtalk-channel",
+  "repository": "https://github.com/page-xia/alma-dingtalk-channel",
+  "main": "main.js",
+  "engines": {
+    "alma": ">=0.4.3123"
+  },
+  "type": "integration",
+  "permissions": [
+    "channels:register"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "dingtalk",
+    "channel",
+    "bot",
+    "stream",
+    "integration"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "DingTalk Channels",
+      "properties": {
+        "accounts": {
+          "type": "string",
+          "default": "[]",
+          "description": "JSON array of DingTalk apps. Each item: {\"name\":\"Display name\",\"clientId\":\"...\",\"clientSecret\":\"...\",\"enabled\":true} (enabled is optional, defaults to true). Example: [{\"name\":\"Recruiting Bot\",\"clientId\":\"ding...\",\"clientSecret\":\"...\"},{\"name\":\"HR Bot\",\"clientId\":\"ding...\",\"clientSecret\":\"...\"}]"
+        }
+      }
+    }
+  }
+}

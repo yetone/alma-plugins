@@ -154,6 +154,23 @@
             "downloads": 0,
             "rating": 0,
             "featured": false
+        },
+        {
+            "id": "dingtalk-channel",
+            "name": "DingTalk Channels",
+            "version": "1.0.0",
+            "description": "Connect multiple DingTalk apps (bots) to Alma as channels; allow chats and bind a bot per chat in Settings → Channels → Plugins.",
+            "author": {
+                "name": "page-xia",
+                "url": "https://github.com/page-xia"
+            },
+            "type": ["integration"],
+            "tags": ["dingtalk", "channel", "bot", "stream", "integration"],
+            "repository": "https://github.com/page-xia/alma-dingtalk-channel",
+            "path": "plugins/dingtalk-channel",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
         }
     ]
 }
