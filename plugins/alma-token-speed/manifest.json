@@ -1,0 +1,42 @@
+{
+  "id": "alma-token-speed",
+  "name": "Alma tok/s",
+  "version": "0.1.0",
+  "description": "Live tokens-per-second chip from the local Strata engine (/metrics): live decode speed, turn average, TTFT, cumulative output. Port of the orca-strata-tps / hermes-token-speed idea to the Alma plugin SDK.",
+  "author": {
+    "name": "Ayshinko"
+  },
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": ["ui", "integration"],
+  "permissions": ["network:localhost"],
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "commands": [
+      { "id": "report", "title": "Token Speed: turn report", "category": "Token Speed" },
+      { "id": "reset", "title": "Token Speed: reset cumulative output", "category": "Token Speed" }
+    ],
+    "configuration": {
+      "title": "Token Speed",
+      "properties": {
+        "metricsUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080/metrics",
+          "description": "Strata /metrics endpoint"
+        },
+        "pollMs": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 500,
+          "maximum": 10000,
+          "description": "Poll interval in milliseconds"
+        }
+      }
+    }
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Ayshinko/alma-token-speed",
+  "keywords": ["tps", "tokens-per-second", "strata", "status-bar"]
+}
