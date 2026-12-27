@@ -22,6 +22,7 @@ import {
 import { getActiveModels, setCachedModels, isCatalogCached, buildModelsFromApiResponse, type XaiModel } from './lib/models';
 import { fetchUserInfo, avatarUrlForEmail } from './lib/profile';
 import { quotaFromHeaders } from './lib/rate-limits';
+import { fetchWithStreamUsage } from './lib/stream-usage';
 
 const XAI_BASE_URL = 'https://api.x.ai/v1';
 const DUMMY_API_KEY = 'xai-oauth';
@@ -86,9 +87,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     // =========================================================================
 
     /**
-     * Injects the OAuth Bearer token into every request. No URL rewriting or
-     * body transformation is needed — subscription tokens are accepted by the
-     * standard OpenAI-compatible xAI API.
+     * Injects the OAuth Bearer token and requests usage for streaming chat.
      */
     const createXaiFetch = (): typeof globalThis.fetch => {
         return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -98,22 +97,18 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             headers.delete('x-api-key');
             headers.set('Authorization', `Bearer ${accessToken}`);
 
-            let response = await globalThis.fetch(input, { ...init, headers });
+            let response = await fetchWithStreamUsage(input, { ...init, headers });
 
             // The server can invalidate an access token before its local
             // expiry. On 401, force a refresh and retry the request once.
             if (response.status === 401) {
-                const errText = await response
-                    .clone()
-                    .text()
-                    .catch(() => '');
-                logger.warn(`xAI API 401, forcing token refresh and retrying once: ${errText.slice(0, 200)}`);
+                logger.warn('xAI API 401, forcing token refresh and retrying once');
                 try {
                     const newToken = await tokenStore.forceRefreshAccessToken();
                     headers.set('Authorization', `Bearer ${newToken}`);
-                    response = await globalThis.fetch(input, { ...init, headers });
-                } catch (refreshErr) {
-                    logger.error('Forced xAI token refresh failed:', refreshErr);
+                    response = await fetchWithStreamUsage(input, { ...init, headers });
+                } catch {
+                    logger.error('Forced xAI token refresh failed');
                 }
             }
 
