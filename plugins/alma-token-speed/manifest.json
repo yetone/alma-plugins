@@ -1,8 +1,8 @@
 {
   "id": "alma-token-speed",
   "name": "Alma tok/s",
-  "version": "0.1.1",
-  "description": "Live tokens-per-second chip from the local Strata engine (/metrics): live decode speed, turn average, TTFT, cumulative output — plus Claude subscription quota (5h/7d used and reset times) in the tooltip.",
+  "version": "0.1.0",
+  "description": "Live tokens-per-second chip from the local Strata engine (/metrics): live decode speed, turn average, TTFT, cumulative output. Port of the orca-strata-tps / hermes-token-speed idea to the Alma plugin SDK.",
   "author": {
     "name": "Ayshinko"
   },

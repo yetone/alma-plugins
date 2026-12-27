@@ -53,25 +53,6 @@ function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-type QuotaWindow = { utilization: number; resetsAt: string | null };
-type ClaudeQuota = {
-  fiveHour: QuotaWindow | null;
-  sevenDay: QuotaWindow | null;
-  subscriptionType: string | null;
-};
-
-function fmtReset(iso: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString(undefined, {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export async function activate(context: any) {
   const log = context.logger;
 
@@ -100,47 +81,6 @@ export async function activate(context: any) {
   let polling = false; // skip overlapping polls when the endpoint is slow
   let lastReach: string | null = null; // log only on reach changes
   let pollAbort: AbortController | null = null;
-
-  // Claude subscription quota (Alma's own localhost API), refreshed at most every 30s.
-  const QUOTA_URL = `http://127.0.0.1:${process.env.ALMA_PORT ?? "23001"}/api/claude-subscription/quota`;
-  let claudeQuota: ClaudeQuota | null = null;
-  let lastQuotaAt = 0;
-  async function refreshQuota(): Promise<void> {
-    if (Date.now() - lastQuotaAt < 30_000) return;
-    lastQuotaAt = Date.now();
-    try {
-      const res = await fetch(QUOTA_URL, { signal: AbortSignal.timeout(2500) });
-      if (!res.ok) return; // keep the previous snapshot on errors
-      const d: any = await res.json();
-      const win = (w: any): QuotaWindow | null =>
-        w && num(w.utilization) !== null
-          ? { utilization: w.utilization, resetsAt: typeof w.resetsAt === "string" ? w.resetsAt : null }
-          : null;
-      claudeQuota = {
-        fiveHour: win(d.fiveHour),
-        sevenDay: win(d.sevenDay),
-        subscriptionType:
-          typeof d.subscriptionType === "string" ? d.subscriptionType : null,
-      };
-    } catch {
-      // quota is optional garnish; never let it break the chip
-    }
-  }
-
-  function quotaLines(): string[] {
-    if (!claudeQuota) return [];
-    const lines: string[] = [];
-    const tier = claudeQuota.subscriptionType ? `Claude ${claudeQuota.subscriptionType}` : "Claude";
-    for (const [label, w] of [
-      ["5h", claudeQuota.fiveHour],
-      ["7d", claudeQuota.sevenDay],
-    ] as const) {
-      if (!w) continue;
-      const reset = fmtReset(w.resetsAt);
-      lines.push(`${tier} ${label}: ${w.utilization.toFixed(0)}% used${reset ? ` · resets ${reset}` : ""}`);
-    }
-    return lines;
-  }
 
   const item = context.ui.createStatusBarItem({
     id: "tps",
@@ -183,7 +123,6 @@ export async function activate(context: any) {
       turnStats ? `turn avg: ${turnStats.avgTokS.toFixed(1)} tok/s` : null,
       `cumulative output: ${fmtCount(cumulativeOut(s))} tokens`,
       s.gpuUtil !== null ? `GPU: ${s.gpuUtil}%` : null,
-      ...quotaLines(),
       s.polledAt !== null
         ? `polled ${new Date(s.polledAt).toLocaleTimeString()}`
         : "not polled yet",
@@ -243,7 +182,6 @@ export async function activate(context: any) {
     try {
       const next = await pollOnce();
       if (disposed) return;
-      void refreshQuota();
       // Engine restart detection: totals going backwards means Strata restarted.
       // Re-align baselines instead of computing silently wrong deltas.
       if (
@@ -343,8 +281,6 @@ export async function activate(context: any) {
       } else {
         parts.push(`Strata offline (${snap.error ?? "not polled yet"})`);
       }
-      const q = quotaLines();
-      if (q.length) parts.push(q.join(" · "));
       context.ui.showNotification(parts.join(" · "), { type: "info", duration: 8000 });
       return { report: parts };
     },
