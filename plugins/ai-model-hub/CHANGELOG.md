@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.3
+
+- 修复灵犀领取返回消息里引用了未定义的 `name` 变量（领取本身已到账，但接口报 `name is not defined`）。
+
+## 1.8.2
+
+- 修复灵犀签到误判「今日已领」：上游任务状态是 `incomplete` / `claimed`，每日签到是否可领要看 `extra.check_in_days` 中当天那项的 `status === "available"`；`incomplete` 的一次性任务需要用户先完成动作，不自动领取。
+- 修复豆包每天误报「可领」：新增只读 `landing/get` 活动探测；`710010702` 表示当前没有可领签到活动（非签名故障），不再显示必失败的领取按钮。
+
 ## 1.8.1
 
 - 修复：manifest 漏了 `notifications` 权限，导致所有提示弹窗（领取成功、已在浏览器打开、登录结果等）被 Alma 静默拒绝（日志 `Missing notification permission`）。已补上该权限。

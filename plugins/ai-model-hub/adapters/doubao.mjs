@@ -24,8 +24,9 @@ export function createDoubaoAdapter({ deps, providerId = 'doubao', name = '豆�
   const saveRec = (v) => { store.setPlatformData(KEY, v); clearCaches() }
   let catalogCache = { at: 0, models: [] }
   let balCache = { at: 0, value: null }
+  let checkinCache = { at: 0, claimable: false, label: '' }
 
-  function clearCaches() { catalogCache.at = 0; balCache.at = 0 }
+  function clearCaches() { catalogCache.at = 0; balCache.at = 0; checkinCache.at = 0 }
 
   // ---------- cookie ----------
   function normalizeCookie(raw) {
@@ -222,7 +223,34 @@ export function createDoubaoAdapter({ deps, providerId = 'doubao', name = '豆�
       if (!rec?.cookie) return { claimable: false, label: '领取今日签到积分' }
       const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
       if (rec.lastClaimDay === today) return { claimable: false, label: '今日已签到' }
-      return { claimable: true, label: '领取今日签到积分（豆包）' }
+      if (!force && checkinCache.at && Date.now() - checkinCache.at < 5 * 60 * 1000) {
+        return { claimable: checkinCache.claimable, label: checkinCache.label }
+      }
+      // Read-only campaign probe: `710010702` means no active check-in campaign
+      // (quota exhausted / not targeted to this account / campaign ended), not a
+      // signer failure. Without this probe we'd show "claimable" every day and
+      // every click would fail. See doubao-signin notes in the reference project.
+      try {
+        const bogus = await signDoubaoBogus()
+        const query = `${checkinQuery(rec)}&a_bogus=${encodeURIComponent(bogus)}`
+        const r = await fetch(`${BASE}${CHECKIN_STATUS_PATH}?${query}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'agw-js-conv': 'str', cookie: rec.cookie, 'user-agent': DOUBAO_WEB_USER_AGENT, referer: `${BASE}/chat/`, origin: BASE },
+          body: JSON.stringify({ scene: SCENE }),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(20000),
+        })
+        const j = await r.json().catch(() => null)
+        const d = j?.data || {}
+        const hasCampaign = !!(d.landing_cards?.length || d.main_page_info?.buttons?.length || d.complete_page_info?.buttons?.length || d.chosen_type)
+        const out = hasCampaign
+          ? { claimable: true, label: '领取今日签到积分（豆包）' }
+          : { claimable: false, label: '今日暂无可领签到活动' }
+        checkinCache = { at: Date.now(), ...out }
+        return out
+      } catch {
+        return { claimable: true, label: '领取今日签到积分（豆包）' }
+      }
     },
 
     async claim() {
@@ -268,7 +296,10 @@ export function createDoubaoAdapter({ deps, providerId = 'doubao', name = '豆�
           saveRec({ ...cur, lastClaimDay: today })
           return { message: '豆包：今天已签到' }
         }
-        if (code === 710010702) return { message: '豆包：当前没有可领取的签到活动（可能今日已领完或活动未对该账号投放）' }
+        if (code === 710010702) {
+          checkinCache = { at: Date.now(), claimable: false, label: '今日暂无可领签到活动' }
+          return { message: '豆包：当前没有可领取的签到活动（可能今日已领完或活动未对该账号投放）' }
+        }
         if (code === 710012001) return { message: '豆包：登录已过期，请重新粘贴 Cookie' }
         return { message: `豆包：签到失败（${code} ${j.msg || j.message || ''}）`.trim() }
       } catch (e) { return { message: `豆包：签到请求失败（${e?.message || e}）` } }

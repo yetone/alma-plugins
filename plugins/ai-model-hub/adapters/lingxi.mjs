@@ -146,6 +146,19 @@ export function createLingxiAdapter({ deps }) {
     taskCache = { at: Date.now(), value: tasks }
     return tasks
   }
+  // Upstream uses `incomplete` / `claimed`, not `claimable`. For daily_check_in,
+  // the actual claimable signal is the `available` entry in extra.check_in_days
+  // for today. One-time `incomplete` tasks require performing an action first.
+  function isTaskClaimable(t) {
+    if (!t || t.status === 'claimed') return false
+    if (t.status === 'claimable') return true
+    if (t.task_key !== 'daily_check_in' || t.status !== 'incomplete') return false
+    const days = t.extra?.check_in_days
+    if (!Array.isArray(days)) return false
+    const d = new Date()
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    return days.some((x) => x && x.status === 'available' && (!x.date || x.date === today))
+  }
 
   // CDP browser login helpers
   function findBrowser() {
@@ -276,22 +289,25 @@ export function createLingxiAdapter({ deps }) {
       if (!getCred()) return { claimable: false, label: '领取今日智点' }
       const tasks = await getTasks(force)
       const daily = tasks.find((t) => t.task_key === 'daily_check_in')
+      const dailyReady = daily && isTaskClaimable(daily)
+      // "incomplete" one-time tasks still need the user to perform the action
+      // (group chat / expert mode / client download); never surface or claim them.
       const extra = tasks.filter((t) => t.status === 'claimable' && t.task_key !== 'daily_check_in')
-      const claimableCount = (daily?.status === 'claimable' ? 1 : 0) + extra.length
+      const claimableCount = (dailyReady ? 1 : 0) + extra.length
       if (claimableCount > 0) {
         const parts = []
-        if (daily?.status === 'claimable') parts.push(`每日签到 +${daily.extra?.today_reward || daily.reward_amount || ''} 智点`)
+        if (dailyReady) parts.push(`每日签到 +${daily.extra?.today_reward || daily.reward_amount || ''} 智点`)
         if (extra.length) parts.push(`${extra.length} 项任务奖励`)
         return { claimable: true, label: `领取${parts.join(' + ')}` }
       }
-      return { claimable: false, label: '领取今日智点' }
+      return { claimable: false, label: '今日已领' }
     },
 
     async claim() {
       const before = await getBalance(true)
       const tasks = await getTasks(true)
-      const targets = tasks.filter((t) => t.status === 'claimable')
-      if (!targets.length) return { message: `${name}: 当前没有可领取的智点奖励` }
+      const targets = tasks.filter((t) => isTaskClaimable(t))
+      if (!targets.length) return { message: `WPS 灵犀: 当前没有可领取的智点奖励` }
       const names = []
       for (const t of targets) {
         try {
@@ -305,7 +321,7 @@ export function createLingxiAdapter({ deps }) {
       clearCacheFn()
       const after = await getBalance(true)
       const delta = Math.max(0, Math.round((after - before) * 100) / 100)
-      return { message: `${name}: ${names.length ? '已领取 ' + names.join('、') : '无可领项'}，余额 ${after} 智点${delta > 0 ? `（+${delta}）` : ''}` }
+      return { message: `WPS 灵犀: ${names.length ? '已领取 ' + names.join('、') : '无可领项'}，余额 ${after} 智点${delta > 0 ? `（+${delta}）` : ''}` }
     },
 
     loginChoices() {
