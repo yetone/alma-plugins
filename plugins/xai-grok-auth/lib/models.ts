@@ -124,25 +124,8 @@ function mergeCuratedExtras(models: XaiModel[]): XaiModel[] {
     return out;
 }
 
-let cachedModels: XaiModel[] | null = null;
-
-export function getActiveModels(): XaiModel[] {
-    return mergeCuratedExtras(cachedModels ?? FALLBACK_MODELS);
-}
-
-export function setCachedModels(models: XaiModel[]): void {
-    if (models.length > 0) {
-        cachedModels = models;
-    }
-}
-
-/**
- * Whether a live/persisted catalog has been loaded into the in-memory cache.
- * When false, getActiveModels() is serving the bundled FALLBACK_MODELS snapshot,
- * so callers should hydrate from persisted storage before trusting the list.
- */
-export function isCatalogCached(): boolean {
-    return cachedModels !== null;
+export function getActiveModels(catalog?: XaiModel[]): XaiModel[] {
+    return mergeCuratedExtras(catalog?.length ? catalog : FALLBACK_MODELS);
 }
 
 // ============================================================================

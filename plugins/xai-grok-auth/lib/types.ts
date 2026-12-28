@@ -11,6 +11,7 @@ export interface XaiTokens {
 }
 
 export interface XaiAccountProfile {
+    sub?: string;
     email?: string;
     name?: string;
     picture?: string;
@@ -32,7 +33,7 @@ export interface XaiQuota {
     rateLimitReached?: boolean;
 }
 
-/** Everything persisted for the (single) connected account. */
+/** Encrypted data for one connected account. */
 export interface XaiStoredRecord {
     tokens: XaiTokens;
     profile?: XaiAccountProfile;

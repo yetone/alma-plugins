@@ -39,7 +39,26 @@ per-token billing needed.
    subscription on your xAI account).
 4. Pick a Grok model in the chat model selector.
 
+## Multiple accounts
+
+Use **Add account** in provider settings to authorize another personal account.
+Check which account the browser is authorizing. Reconnecting the same xAI
+subject updates that account instead of adding a duplicate.
+
+The Grok control below the composer selects a global account by default.
+Choose automatic routing to assign new conversations to the least busy account.
+Assignments persist across restarts. Use the pin button to override either mode
+for one conversation, or unpin to follow the global mode again.
+
+Requests without a conversation ID use the global account. A running request
+stays on its original account, including any authentication retry. Rate limits
+do not trigger a switch. Remove accounts individually in provider settings.
+
+Run the offline tests from this directory with `bun test routing.test.ts`.
+
 ## Disclaimer
 
 For personal use with your own SuperGrok subscription only. Not for
 commercial resale or multi-user services.
+
+[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)

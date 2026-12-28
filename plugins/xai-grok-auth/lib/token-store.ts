@@ -1,223 +1,316 @@
-/**
- * Token Store for xAI Grok Auth — single account.
- *
- * Persists the OAuth token pair plus display data (profile, quota) in the
- * plugin's secret storage and refreshes the access token proactively.
- * Concurrent refreshes are collapsed onto one HTTP call (single-flight) so a
- * rotating refresh_token is never replayed.
- *
- * Storage layout:
- *   - `xai_account`     → JSON<XaiStoredRecord> ({ tokens, profile?, quota? })
- *   - `xai_tokens`       (legacy) → JSON<XaiTokens> — migrated on load
- *   - `pending_verifier` → string (PKCE verifier, during login only)
- *   - `pending_state`    → string (OAuth state, during login only)
- */
-
-import type { XaiTokens, XaiStoredRecord, XaiAccountProfile, XaiQuota, SecretStorage, Logger } from './types';
+/** Account directory and independently encrypted SuperGrok sessions. */
+import type { XaiTokens, XaiStoredRecord, XaiAccountProfile, XaiQuota, SecretStorage } from './types';
 import { refreshTokens, isTokenExpiring, decodeAccessTokenSub, extractAccountClaims } from './auth';
 
-const STORAGE_KEY = 'xai_account';
-const LEGACY_STORAGE_KEY = 'xai_tokens';
-const PENDING_VERIFIER_KEY = 'pending_verifier';
-const PENDING_STATE_KEY = 'pending_state';
+const INDEX = 'xai_accounts_v2';
+const ORIGINAL = 'xai_account';
+const LEGACY = 'xai_tokens';
+
+// Keep the original slot in place. Once a directory exists it is authoritative,
+// even when empty: an older, superseded login must never reappear on restart.
+function key(id: string): string {
+    if (id === ORIGINAL || id === LEGACY) return id;
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid xAI account index');
+    return `xai_account_${id}`;
+}
+
+function subject(tokens: XaiTokens): string | undefined {
+    return decodeAccessTokenSub(tokens.access_token) ?? (tokens.id_token && decodeAccessTokenSub(tokens.id_token));
+}
+
+export class Account {
+    refreshing?: Promise<void>;
+
+    constructor(readonly id: string, public record: XaiStoredRecord) {}
+
+    get profile(): XaiAccountProfile {
+        return this.record.profile ?? extractAccountClaims(this.record.tokens);
+    }
+
+    get sub(): string | undefined {
+        return subject(this.record.tokens) ?? this.record.profile?.sub;
+    }
+
+    get catalogKey(): string {
+        return this.id === ORIGINAL || this.id === LEGACY ? 'xai-models-cache-v1' : `xai-models-${this.id}`;
+    }
+}
+
+type Routing = {
+    auto: boolean;
+    pins: Map<string, string>;
+    assignments: Map<string, string>;
+};
+
+function routingFromIndex(raw: any, ids: string[]): Routing {
+    const restore = (pairs: unknown): Map<string, string> => {
+        if (!Array.isArray(pairs) || pairs.some(p => !Array.isArray(p) || p.length !== 2 ||
+            typeof p[0] !== 'string' || !p[0] || !ids.includes(p[1]))) {
+            throw new Error('Invalid xAI conversation routing');
+        }
+        return new Map(pairs);
+    };
+    if (raw === undefined) return { auto: false, pins: new Map(), assignments: new Map() };
+    if (typeof raw?.auto !== 'boolean') throw new Error('Invalid xAI routing mode');
+    return { auto: raw.auto, pins: restore(raw.pins), assignments: restore(raw.assignments) };
+}
 
 export class TokenStore {
-    private secrets: SecretStorage;
-    private logger: Logger;
-    private record: XaiStoredRecord | null = null;
-    private refreshPromise: Promise<XaiTokens> | null = null;
-    private lastPersistedQuota: string | null = null;
+    private accounts = new Map<string, Account>();
+    private routing = routingFromIndex(undefined, []);
+    private busy = new Map<string, number>();
+    private active?: string;
+    private loaded = false;
+    private closed = false;
+    private tail = Promise.resolve();
 
-    constructor(secrets: SecretStorage, logger: Logger) {
-        this.secrets = secrets;
-        this.logger = logger;
+    constructor(private secrets: SecretStorage, private changed: (position: number, auto: boolean) => void) {}
+
+    // Serialize directory edits and read-modify-write operations, not network
+    // requests. Publish a change in memory only after storage acknowledges it.
+    private run<T>(operation: () => T | Promise<T>): Promise<T> {
+        const result = this.tail.then(async () => {
+            if (this.closed) throw new Error('xAI plugin unloaded');
+            if (!this.loaded) await this.load();
+            return operation();
+        });
+        this.tail = result.then(() => {}, () => {});
+        return result;
     }
 
-    async initialize(): Promise<void> {
-        try {
-            const stored = await this.secrets.get(STORAGE_KEY);
-            if (stored) {
-                const parsed = JSON.parse(stored) as XaiStoredRecord;
-                if (parsed?.tokens?.access_token && parsed.tokens.refresh_token) {
-                    this.record = parsed;
-                    this.logger.info('Loaded cached xAI account');
-                    return;
+    close(): Promise<void> {
+        this.closed = true;
+        return this.tail;
+    }
+
+    private notify(): void {
+        if (!this.closed) this.changed(this.active ? [...this.accounts.keys()].indexOf(this.active) + 1 : 0, this.routing.auto);
+    }
+
+    private async load(): Promise<void> {
+        const index = await this.secrets.get(INDEX);
+        const accounts = new Map<string, Account>();
+        const restore = (id: string, raw: string) => {
+            const stored = JSON.parse(raw);
+            const record: XaiStoredRecord = id === LEGACY && !stored.tokens ? { tokens: stored } : stored;
+            if (!record?.tokens?.access_token || !record.tokens.refresh_token) throw new Error('Invalid xAI account');
+            accounts.set(id, new Account(id, record));
+        };
+        if (index !== undefined && index !== null) {
+            const { ids, active, routing } = JSON.parse(index);
+            if (!Array.isArray(ids) || new Set(ids).size !== ids.length || (ids.length ? !ids.includes(active) : active !== null)) {
+                throw new Error('Invalid xAI account index');
+            }
+            for (const id of ids) {
+                const raw = await this.secrets.get(key(id));
+                if (!raw) throw new Error('Missing xAI account data');
+                restore(id, raw);
+            }
+            this.routing = routingFromIndex(routing, ids);
+            this.active = active ?? undefined;
+        } else {
+            for (const id of [ORIGINAL, LEGACY]) {
+                const raw = await this.secrets.get(id);
+                if (!raw) continue;
+                restore(id, raw);
+                this.active = id;
+                break;
+            }
+        }
+        this.accounts = accounts;
+        this.loaded = true;
+        this.notify();
+    }
+
+    private saveIndex(ids: string[], active?: string, route = this.routing): Promise<void> {
+        const routing = { auto: route.auto, pins: [...route.pins], assignments: [...route.assignments] };
+        return this.secrets.set(INDEX, JSON.stringify({ ids, active: active ?? null, routing }));
+    }
+
+    private async commitRouting(route: Routing, active = this.active): Promise<void> {
+        await this.saveIndex([...this.accounts.keys()], active, route);
+        this.routing = route;
+        this.active = active;
+    }
+
+    snapshot(threadId?: string) {
+        return this.run(() => ({
+            accounts: [...this.accounts.values()],
+            active: this.active ? this.accounts.get(this.active) : undefined,
+            auto: this.routing.auto,
+            pin: threadId ? this.routing.pins.get(threadId) : undefined,
+            assigned: threadId ? this.routing.assignments.get(threadId) : undefined,
+        }));
+    }
+
+    // Selecting a global account switches back to manual. Explicit pins take
+    // precedence in both modes; automatic assignments survive a mode change.
+    select(account?: Account): Promise<void> {
+        return this.run(async () => {
+            if (account) this.check(account);
+            await this.commitRouting({ ...this.routing, auto: !account }, account?.id);
+            this.notify();
+        });
+    }
+
+    pin(threadId: string, account?: Account): Promise<void> {
+        return this.run(async () => {
+            if (!threadId) throw new Error('Missing conversation ID');
+            if (account) this.check(account);
+            const pins = new Map(this.routing.pins);
+            if (account) pins.set(threadId, account.id);
+            else pins.delete(threadId);
+            await this.commitRouting({ ...this.routing, pins });
+        });
+    }
+
+    forget(threadId: string): Promise<void> {
+        // Do not open the credential store for unrelated thread events.
+        if (!this.loaded) return Promise.resolve();
+        return this.run(async () => {
+            const { pins, assignments } = this.routing;
+            if (!pins.has(threadId) && !assignments.has(threadId)) return;
+            const next = { ...this.routing, pins: new Map(pins), assignments: new Map(assignments) };
+            next.pins.delete(threadId);
+            next.assignments.delete(threadId);
+            await this.commitRouting(next);
+        });
+    }
+
+    // Pick and reserve inside the same serialized operation. Only the counter
+    // lives in memory; it covers token refresh, retries and response streaming.
+    acquire(threadId?: string) {
+        return this.run(async () => {
+            const { pins, assignments, auto } = this.routing;
+            let id = threadId && pins.get(threadId);
+            if (!id && threadId && auto && this.accounts.size) {
+                id = assignments.get(threadId);
+                if (!id) {
+                    const load = (key: string) => this.busy.get(key) ?? 0;
+                    const usage = new Map<string, number>();
+                    for (const key of assignments.values()) usage.set(key, (usage.get(key) ?? 0) + 1);
+                    id = [...this.accounts.keys()].sort((a, b) => load(a) - load(b) ||
+                        (usage.get(a) ?? 0) - (usage.get(b) ?? 0))[0];
+                    await this.commitRouting({ ...this.routing, assignments: new Map(assignments).set(threadId, id) });
                 }
             }
+            const account = this.accounts.get(id || this.active || '');
+            if (!account) throw new Error('Connect a SuperGrok account in provider settings.');
+            this.busy.set(account.id, (this.busy.get(account.id) ?? 0) + 1);
+            let released = false;
+            const release = () => {
+                if (released) return;
+                released = true;
+                const count = (this.busy.get(account.id) ?? 1) - 1;
+                if (count) this.busy.set(account.id, count);
+                else this.busy.delete(account.id);
+            };
+            return { account, release };
+        });
+    }
 
-            // Migrate the v1.0 layout (bare tokens under xai_tokens).
-            const legacy = await this.secrets.get(LEGACY_STORAGE_KEY);
-            if (legacy) {
-                const tokens = JSON.parse(legacy) as XaiTokens;
-                if (tokens?.access_token && tokens.refresh_token) {
-                    this.record = { tokens };
-                    await this.persist();
-                    await this.secrets.delete(LEGACY_STORAGE_KEY);
-                    this.logger.info('Migrated legacy xAI token storage');
+    // Object identity is a session generation: removing or reauthorizing an
+    // account invalidates all older refreshes, retries and profile/quota writes.
+    check(account: Account): void {
+        if (this.closed || this.accounts.get(account.id) !== account) throw new Error('xAI session changed');
+    }
+
+    connect(tokens: XaiTokens, profile: XaiAccountProfile): Promise<void> {
+        return this.run(async () => {
+            const sub = subject(tokens) ?? profile.sub;
+            if (profile.sub && profile.sub !== sub) throw new Error('xAI identity mismatch');
+            // Never merge on names, email addresses or a shared fallback ID.
+            const previous = sub ? [...this.accounts.values()].find(a => a.sub === sub) : undefined;
+            const id = previous?.id ?? crypto.randomUUID();
+            const record = { tokens, profile: { ...profile, sub }, quota: previous?.record.quota };
+            await this.secrets.set(key(id), JSON.stringify(record));
+            if (!previous) {
+                try {
+                    await this.saveIndex([...this.accounts.keys(), id], this.active ?? id);
+                } catch (error) {
+                    await this.secrets.delete(key(id));
+                    throw error;
                 }
             }
-        } catch (error) {
-            this.logger.error('Failed to load cached xAI account:', error);
-        }
+            this.accounts.set(id, new Account(id, record));
+            this.active ??= id;
+            this.notify();
+        });
     }
 
-    hasTokens(): boolean {
-        return this.record !== null;
-    }
-
-    getProfile(): XaiAccountProfile | undefined {
-        return this.record?.profile;
-    }
-
-    getQuota(): XaiQuota | undefined {
-        return this.record?.quota;
-    }
-
-    /** Claims decoded from the stored JWTs — fallback when userinfo fails. */
-    getIdTokenClaims(): XaiAccountProfile | null {
-        return this.record ? extractAccountClaims(this.record.tokens) : null;
-    }
-
-    /** Stable account id for the UI: JWT `sub`, then email, then a constant. */
-    getAccountId(): string {
-        if (!this.record) return 'xai';
-        return decodeAccessTokenSub(this.record.tokens.access_token) ?? this.record.profile?.email ?? 'xai';
-    }
-
-    private async persist(): Promise<void> {
-        if (this.record) {
-            await this.secrets.set(STORAGE_KEY, JSON.stringify(this.record));
-        }
-    }
-
-    async saveTokens(tokens: XaiTokens): Promise<void> {
-        this.record = { ...(this.record ?? {}), tokens };
-        await this.persist();
-    }
-
-    async setProfile(profile: XaiAccountProfile): Promise<void> {
-        if (!this.record) return;
-        this.record.profile = { ...this.record.profile, ...profile };
-        await this.persist();
-    }
-
-    /** Update quota; skips the disk write when nothing changed. */
-    async setQuota(quota: XaiQuota): Promise<void> {
-        if (!this.record) return;
-        this.record.quota = quota;
-        const fingerprint = JSON.stringify([quota.models, quota.rateLimitReached]);
-        if (fingerprint === this.lastPersistedQuota) return;
-        this.lastPersistedQuota = fingerprint;
-        await this.persist();
-    }
-
-    async clearTokens(): Promise<void> {
-        this.record = null;
-        this.refreshPromise = null;
-        this.lastPersistedQuota = null;
-        await this.secrets.delete(STORAGE_KEY);
-        await this.secrets.delete(LEGACY_STORAGE_KEY);
-        await this.clearPendingState();
-    }
-
-    // =========================================================================
-    // Pending login state (PKCE verifier + OAuth state)
-    // =========================================================================
-
-    async storePendingLogin(verifier: string, state: string): Promise<void> {
-        await this.secrets.set(PENDING_VERIFIER_KEY, verifier);
-        await this.secrets.set(PENDING_STATE_KEY, state);
-    }
-
-    async getPendingLogin(): Promise<{ verifier: string; state: string } | null> {
-        const verifier = await this.secrets.get(PENDING_VERIFIER_KEY);
-        const state = await this.secrets.get(PENDING_STATE_KEY);
-        if (!verifier || !state) return null;
-        return { verifier, state };
-    }
-
-    async clearPendingState(): Promise<void> {
-        await this.secrets.delete(PENDING_VERIFIER_KEY);
-        await this.secrets.delete(PENDING_STATE_KEY);
-    }
-
-    // =========================================================================
-    // Access token retrieval with proactive refresh
-    // =========================================================================
-
-    /**
-     * Get a valid access token, refreshing it first when it is about to
-     * expire.
-     */
-    async getValidAccessToken(): Promise<string> {
-        if (!this.record) {
-            throw new Error('Not authenticated with xAI. Please connect your SuperGrok account.');
-        }
-
-        if (isTokenExpiring(this.record.tokens)) {
-            await this.refresh();
-        }
-
-        return this.record.tokens.access_token;
-    }
-
-    /**
-     * Force a refresh regardless of local expiry. Used when the server
-     * invalidates a token early (401 mid-flight).
-     */
-    async forceRefreshAccessToken(): Promise<string> {
-        if (!this.record) {
-            throw new Error('Not authenticated with xAI. Please connect your SuperGrok account.');
-        }
-        await this.refresh();
-        return this.record.tokens.access_token;
-    }
-
-    private async refresh(): Promise<void> {
-        if (!this.refreshPromise) {
-            const current = this.record?.tokens;
-            if (!current) {
-                throw new Error('Not authenticated with xAI.');
+    remove(account: Account): Promise<void> {
+        return this.run(async () => {
+            this.check(account);
+            const ids = [...this.accounts.keys()].filter(id => id !== account.id);
+            const next = this.active === account.id ? ids[0] : this.active;
+            const keep = ([, id]: [string, string]) => id !== account.id;
+            const route = {
+                auto: this.routing.auto,
+                pins: new Map([...this.routing.pins].filter(keep)),
+                assignments: new Map([...this.routing.assignments].filter(keep)),
+            };
+            await this.saveIndex(ids, next, route);
+            try {
+                await this.secrets.delete(key(account.id));
+            } catch (error) {
+                await this.saveIndex([...this.accounts.keys()], this.active);
+                throw error;
             }
-            this.refreshPromise = refreshTokens(current.refresh_token)
-                .then(async refreshed => {
-                    // Preserve the id_token: refresh responses may omit it.
-                    const merged: XaiTokens = {
-                        ...refreshed,
-                        id_token: refreshed.id_token ?? current.id_token,
-                    };
-                    await this.saveTokens(merged);
-                    this.logger.info('Refreshed xAI access token');
-                    return merged;
-                })
-                .finally(() => {
-                    this.refreshPromise = null;
-                });
-        }
+            this.accounts.delete(account.id);
+            this.routing = route;
+            this.active = next;
+            this.notify();
+        });
+    }
 
+    private update(account: Account, patch: Partial<XaiStoredRecord>): Promise<void> {
+        return this.run(async () => {
+            this.check(account);
+            const record = { ...account.record, ...patch };
+            await this.secrets.set(key(account.id), JSON.stringify(record));
+            account.record = record;
+        });
+    }
+
+    setProfile(account: Account, profile: XaiAccountProfile): Promise<void> {
+        if (profile.sub && account.sub && profile.sub !== account.sub) throw new Error('xAI identity mismatch');
+        return this.update(account, { profile: { ...account.profile, ...profile, sub: account.sub ?? profile.sub } });
+    }
+
+    setQuota(account: Account, quota: XaiQuota): Promise<void> {
+        const old = account.record.quota;
+        if (old && old.rateLimitReached === quota.rateLimitReached && JSON.stringify(old.models) === JSON.stringify(quota.models)) {
+            return Promise.resolve();
+        }
+        return this.update(account, { quota });
+    }
+
+    async access(account: Account, rejected?: string): Promise<string> {
+        this.check(account);
+        const current = account.record.tokens;
+        // A late 401 for an already rotated token does not need another refresh.
+        if (rejected ? rejected === current.access_token : isTokenExpiring(current)) {
+            account.refreshing ??= this.refresh(account).finally(() => { account.refreshing = undefined; });
+            await account.refreshing;
+        }
+        this.check(account);
+        return account.record.tokens.access_token;
+    }
+
+    private async refresh(account: Account): Promise<void> {
+        const current = account.record.tokens;
+        let refreshed: XaiTokens;
         try {
-            await this.refreshPromise;
+            refreshed = await refreshTokens(current.refresh_token);
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            // 403 from the token endpoint is a tier/entitlement gate: the OAuth
-            // grant is valid but the account isn't allowed xAI API access (xAI
-            // restricts API/OAuth use to specific SuperGrok tiers — see xAI
-            // issue #26847 / hermes-agent's xai_oauth_tier_denied). Re-login
-            // can't fix that, so keep the credentials instead of wiping them.
-            if (/\(403\)/.test(message)) {
-                this.logger.error('xAI refresh denied (403 tier gate), keeping credentials:', message);
-                throw new Error(
-                    'xAI OAuth: this account is not authorized for xAI API access (subscription tier restriction). Re-logging in will not help; upgrade the SuperGrok tier or use an API key provider.'
-                );
+            // Do not erase accounts or expose endpoint response bodies on failure.
+            if (error instanceof Error && error.message.startsWith('xAI token refresh failed (403)')) {
+                throw new Error('xAI API access denied for this subscription tier.');
             }
-            // A definitive 400/401 from the token endpoint means the refresh
-            // token is dead (revoked / rotated elsewhere) — force re-login
-            // rather than looping on a broken pair.
-            if (/\((400|401)\)/.test(message)) {
-                this.logger.error('xAI refresh token rejected, clearing credentials:', message);
-                await this.clearTokens();
-            }
-            throw error;
+            throw new Error('xAI refresh failed. Retry or reconnect this account.');
         }
+        const sub = subject(refreshed);
+        if (sub && account.sub && sub !== account.sub) throw new Error('xAI identity mismatch');
+        await this.update(account, { tokens: { ...refreshed, id_token: refreshed.id_token ?? current.id_token } });
     }
 }

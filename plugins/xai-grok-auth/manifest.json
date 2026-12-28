@@ -33,6 +33,10 @@
         ],
         "commands": [
             {
+                "id": "xai-grok-auth.switchAccount",
+                "title": "切换 SuperGrok 账号"
+            },
+            {
                 "id": "xai-grok-auth.login",
                 "title": "Login to xAI (SuperGrok)"
             },
