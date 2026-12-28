@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { activateWithSocket } from './main.mjs'
 
 test('configure, heartbeat, reconnect and private Unicode delivery', async t => {
-  const commands = {}, inputs = ['bot','test'], timers = new Map()
+  const commands = {}, inputs = ['bot','test','企业微信'], timers = new Map()
   let socket, channel, stored
   class Socket {
     constructor() { socket = this; this.frames = [] }
@@ -30,7 +30,7 @@ test('configure, heartbeat, reconnect and private Unicode delivery', async t => 
   }, Socket)
   assert.equal(commands.status(),'企业微信未配置')
   await commands.configure()
-  assert.deepEqual(JSON.parse(stored),{botId:'bot',secret:'test'})
+  assert.equal(JSON.parse(stored).bots[0].botId,'bot')
   await socket.onopen()
   assert.equal(commands.status(),'企业微信已连接')
   const [[ping,ms]] = timers

@@ -1,10 +1,13 @@
+import { manage } from './robots.mjs?v=1.2.0'
 import { randomUUID } from 'node:crypto'
 import WebSocket from './ws.cjs'
 
 const endpoint = 'wss://openws.work.weixin.qq.com'
 
-function connect(context, channel, {botId, secret}, Socket) {
+function connect(context, channel, {botId, secret, name}, Socket) {
   let socket, retry, heartbeat, opening, stopped = false, ready = false, attempts = 0
+  const logger = Object.fromEntries(['info','debug','warn','error'].map(level =>
+    [level, message => context.logger[level]('[' + name + '] ' + message)]))
   const pending = new Map()
 
   function request(cmd, body) {
@@ -34,7 +37,7 @@ function connect(context, channel, {botId, secret}, Socket) {
     old?.close()
     if (reconnect && !stopped) {
       const delay = Math.min(60000, 1000 * 2 ** attempts++) + Math.random()*500
-      context.logger.warn('企微连接中断，将重连')
+      logger.warn('企微连接中断，将重连')
       retry = setTimeout(open, delay)
     }
   }
@@ -60,7 +63,7 @@ function connect(context, channel, {botId, secret}, Socket) {
     opening = setTimeout(() => disconnect(true), 15000)
     ws.onerror = ws.onclose = event => {
       if (socket !== ws) return
-      context.logger.warn('企微 WebSocket 异常 ' + (event?.code ?? event?.error?.code ?? '连接失败'))
+      logger.warn('企微 WebSocket 异常 ' + (event?.code ?? event?.error?.code ?? '连接失败'))
       disconnect(true)
     }
     ws.onopen = async () => {
@@ -70,17 +73,17 @@ function connect(context, channel, {botId, secret}, Socket) {
         await request('aibot_subscribe', {bot_id:botId, secret})
       } catch (error) {
         if (socket !== ws) return
-        context.logger.error(error.message)
+        logger.error(error.message)
         disconnect(![40001,40013,40014,40078].includes(error.code))
         return
       }
       if (socket !== ws) return
       ready = true
       attempts = 0
-      context.logger.info('企业微信已连接')
+      logger.info('企业微信已连接')
       heartbeat = setInterval(() => {
         request('ping').then(() => {
-          if (socket === ws) context.logger.debug('企微心跳已确认')
+          if (socket === ws) logger.debug('企微心跳已确认')
         }, () => { if (socket === ws) disconnect(true) })
       }, 30000)
     }
@@ -90,10 +93,10 @@ function connect(context, channel, {botId, secret}, Socket) {
       try { frame = JSON.parse(data) } catch { return }
       if (!frame) return
       if (frame.cmd === 'aibot_msg_callback') {
-        if (ready && frame.body) receive(frame.body).catch(() => context.logger.error('Alma 接收企微消息失败'))
+        if (ready && frame.body) receive(frame.body).catch(() => logger.error('Alma 接收企微消息失败'))
       } else if (frame.cmd === 'aibot_event_callback') {
         if (frame.body?.event?.eventtype === 'disconnected_event') {
-          context.logger.warn('企微连接被其他客户端替代，请检查重复登录')
+          logger.warn('企微连接被其他客户端替代，请检查重复登录')
           disconnect(false)
         }
       } else if (typeof frame.errcode === 'number') {
@@ -132,51 +135,5 @@ export async function activate(context) {
 }
 
 export async function activateWithSocket(context, Socket) {
-  const secrets = context.storage.secrets
-  const saved = await secrets.get('credentials')
-  let client, disposed = false
-  const channel = context.channels.register({
-    id:'wecom', name:'企业微信', maxLength:4096,
-    async send(message) {
-      if (!client) throw new Error('请先配置企业微信')
-      await client.send(message)
-    }
-  })
-  function start(credentials) {
-    if (disposed) return
-    client?.dispose()
-    client = connect(context, channel, credentials, Socket)
-  }
-  if (saved) {
-    try { start(JSON.parse(saved)) }
-    catch { context.logger.error('请重新配置企业微信') }
-  }
-  const configure = context.commands.register('configure', {
-    title:'企业微信：配置机器人',
-    async handler() {
-      const botId = (await context.ui.showInputBox({title:'企业微信',prompt:'Bot ID'}))?.trim()
-      if (!botId || disposed) return
-      const secret = (await context.ui.showInputBox({title:'企业微信',prompt:'Secret',password:true}))?.trim()
-      if (!secret || disposed) return
-      await secrets.set('credentials', JSON.stringify({botId,secret}))
-      start({botId,secret})
-      context.ui.showNotification('配置已保存，正在连接企业微信')
-    }
-  })
-  const status = context.commands.register('status', {
-    title:'企业微信：连接状态',
-    handler() {
-      const message = !client ? '企业微信未配置' : client.ready ? '企业微信已连接' : '企业微信未连接，请查看插件日志'
-      context.ui.showNotification(message)
-      return message
-    }
-  })
-  return { dispose() {
-    if (disposed) return
-    disposed = true
-    client?.dispose()
-    configure.dispose()
-    status.dispose()
-    channel.dispose()
-  }}
+  return manage(context, (channel, bot) => connect(context, channel, bot, Socket))
 }

@@ -158,7 +158,7 @@
         {
             "id": "wecom-channel",
             "name": "企业微信智能机器人",
-            "version": "1.0.1",
+            "version": "1.2.0",
             "description": "通过企业微信智能机器人 WebSocket 长连接收发单聊和群聊文本",
             "author": {
                 "name": "allen9511282",

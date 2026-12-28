@@ -1,7 +1,7 @@
 {
   "name": "wecom-channel",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.2.0",
   "scripts": {
     "build": "esbuild node_modules/ws/index.js --bundle --platform=node --format=cjs --outfile=ws.cjs --minify --external:bufferutil --external:utf-8-validate",
     "test": "node --test *.test.mjs"
