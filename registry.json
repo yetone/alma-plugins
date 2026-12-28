@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-28T06:02:21Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,23 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "workspace-mr-picker",
+            "name": "Workspace MR Picker",
+            "version": "1.0.0",
+            "description": "Pick GitHub, GitLab, Gitee or Gitea pull and merge requests from the current workspace and ask an Alma model for a read-only review.",
+            "author": {
+                "name": "Davied-H",
+                "url": "https://github.com/Davied-H"
+            },
+            "type": ["ui", "tool"],
+            "tags": ["review", "mr", "pr", "github", "gitlab", "gitee", "gitea"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/workspace-mr-picker",
             "downloads": 0,
             "rating": 0,
             "featured": false
