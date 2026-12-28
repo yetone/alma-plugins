@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-03T00:00:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,24 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "apa-alma",
+            "name": "APA for Alma",
+            "version": "0.1.0",
+            "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, tool/subagent receipts, headless-run marking, read/edit/full access gating, and opt-in wake delivery.",
+            "author": {
+                "name": "xiaohei-info",
+                "url": "https://github.com/xiaohei-info/awesome-personal-agent"
+            },
+            "homepage": "https://github.com/xiaohei-info/awesome-personal-agent/tree/main/plugins/alma",
+            "type": ["composite"],
+            "tags": ["apa", "workbench", "delegation", "ledger", "tools"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/apa-alma",
             "downloads": 0,
             "rating": 0,
             "featured": false
