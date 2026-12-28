@@ -1,0 +1,98 @@
+{
+  "id": "workspace-mr-picker",
+  "name": "Workspace MR Picker",
+  "version": "1.0.0",
+  "description": "Pick GitHub, GitLab, Gitee or Gitea pull and merge requests from the current workspace and ask an Alma model for a read-only review.",
+  "author": {
+    "name": "Davied-H",
+    "url": "https://github.com/Davied-H"
+  },
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": [
+    "ui",
+    "tool"
+  ],
+  "permissions": [
+    "tools:register",
+    "chat:read",
+    "chat:write",
+    "shell:execute",
+    "process:spawn",
+    "notifications",
+    "settings:read",
+    "ui:webview",
+    "network:fetch"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "pickOne",
+        "title": "打开 MR/PR 大面板",
+        "category": "Workspace MR Picker"
+      },
+      {
+        "id": "pickMany",
+        "title": "打开 MR/PR 大面板",
+        "category": "Workspace MR Picker"
+      },
+      {
+        "id": "refresh",
+        "title": "刷新当前项目 MR/PR",
+        "category": "Workspace MR Picker"
+      }
+    ],
+    "tools": [
+      {
+        "id": "selected",
+        "name": "Selected MR/PR",
+        "description": "读取当前会话和项目最近保存的 MR/PR 引用"
+      },
+      {
+        "id": "list",
+        "name": "List project MR/PR",
+        "description": "读取当前工作区项目的开放 MR/PR 列表"
+      }
+    ],
+    "configuration": {
+      "title": "Workspace MR Picker",
+      "properties": {
+        "maxItems": {
+          "type": "number",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 200,
+          "description": "大面板最多加载的 MR/PR 数量"
+        },
+        "summaryLimit": {
+          "type": "number",
+          "default": 1200,
+          "minimum": 200,
+          "maximum": 5000,
+          "description": "每个 MR/PR 引用的摘要最大字符数"
+        },
+        "customHosts": {
+          "type": "string",
+          "default": "",
+          "description": "可信自建主机，逗号分隔，如 gitea=forge.example.org:8443,gitlab=lab.example.org,github=hub.example.org。精确匹配 HTTPS 主机及端口，SSH 端口不计入。Gitea 仅支持匿名 HTTPS。"
+        }
+      }
+    }
+  },
+  "keywords": [
+    "mr",
+    "pr",
+    "gitlab",
+    "gitea",
+    "github",
+    "gitee",
+    "workspace"
+  ],
+  "license": "MIT",
+  "repository": "https://github.com/yetone/alma-plugins"
+}
