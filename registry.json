@@ -158,7 +158,7 @@
         {
             "id": "deepseek-harness-acp",
             "name": "DeepSeek Harness (ACP)",
-            "version": "0.2.1",
+            "version": "0.3.0",
             "description": "Auto-register a locally installed DeepSeek Harness (dsh) as an Alma ACP provider: probes that dsh really boots, keeps an existing config in sync idempotently, runs a connection test and enables its model.",
             "author": {
                 "name": "raitozjz"

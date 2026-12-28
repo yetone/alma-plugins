@@ -512,18 +512,22 @@ await test('manifest 合法且字段齐全', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     assert.equal(manifest.id, 'deepseek-harness-acp');
-    assert.equal(manifest.version, '0.2.1');
-    assert.equal(pkg.version, '0.2.1');
+    assert.equal(manifest.version, '0.3.0');
+    assert.equal(pkg.version, '0.3.0');
     assert.equal(manifest.type, 'provider');
     assert.equal(manifest.main, 'main.js');
-    assert.deepEqual(manifest.permissions, ['notifications', 'filesystem:read']);
+    assert.deepEqual(manifest.permissions, [
+        'network:localhost',
+        'notifications',
+        'filesystem:read',
+    ]);
     assert.ok(fs.existsSync(path.join(ROOT, 'tests', 'run-tests.mjs')));
 });
 
 await test('模块可被 Alma 那样动态 import', async () => {
     assert.equal(typeof activate, 'function');
     assert.equal(typeof plugin.default, 'function');
-    assert.equal(internal.PLUGIN_VERSION, '0.2.1');
+    assert.equal(internal.PLUGIN_VERSION, '0.3.0');
 });
 
 await test('provider 识别规则', async () => {
@@ -589,7 +593,10 @@ await test('已注册时幂等（不重复创建、不刷通知）', async () =>
     const config = freshConfig();
     const dsh = fakeDsh();
     process.env.DSH_PATH = dsh;
-    const provider = providerFixture({ acpCommand: fs.realpathSync(dsh) });
+    const provider = providerFixture({
+        acpCommand: fs.realpathSync(dsh),
+        models: [{ id: 'mock-model', name: 'Mock Model' }],
+    });
     const mock = await startMockAlma([provider]);
     const context = makeContext();
     try {
@@ -1062,6 +1069,83 @@ await test('精确名称 provider + models 空 + enabled=false 可自愈', async
     }
 });
 
+await test('只有占位 default 模型时补上 dsh 0.3 公布的模型', async () => {
+    freshConfig();
+    const dsh = fakeDsh();
+    process.env.DSH_PATH = dsh;
+    const provider = providerFixture({
+        acpCommand: fs.realpathSync(dsh),
+        models: [{ id: 'default', name: 'Default' }],
+    });
+    const mock = await startMockAlma([provider]);
+    try {
+        const { result } = await runActivation(makeContext());
+        assert.equal(result.status, 'existing');
+        const ids = mock.state.providers[0].models.map((model) => model.id);
+        assert.ok(ids.includes('default'));
+        assert.ok(ids.includes('mock-model'));
+        assert.equal(
+            mock.state.requests.filter(
+                (request) =>
+                    request.method === 'POST' && request.path.endsWith('/models/fetch')
+            ).length,
+            1
+        );
+    } finally {
+        await mock.close();
+    }
+});
+
+await test('已有真实模型时不再拉取模型', async () => {
+    freshConfig();
+    const dsh = fakeDsh();
+    process.env.DSH_PATH = dsh;
+    const provider = providerFixture({
+        acpCommand: fs.realpathSync(dsh),
+        models: [{ id: 'keep-me', name: 'Keep Me' }],
+    });
+    const mock = await startMockAlma([provider]);
+    try {
+        const { result } = await runActivation(makeContext());
+        assert.equal(result.status, 'existing');
+        assert.deepEqual(
+            mock.state.providers[0].models.map((model) => model.id),
+            ['keep-me']
+        );
+        assert.equal(
+            mock.state.requests.filter((request) => request.path.endsWith('/models/fetch')).length,
+            0
+        );
+    } finally {
+        await mock.close();
+    }
+});
+
+await test('只有占位 default 且模型拉取失败时保持原样', async () => {
+    freshConfig();
+    const dsh = fakeDsh();
+    process.env.DSH_PATH = dsh;
+    const provider = providerFixture({
+        acpCommand: fs.realpathSync(dsh),
+        models: [{ id: 'default', name: 'Default' }],
+    });
+    const mock = await startMockAlma([provider], { modelsFetchResponse: '500' });
+    try {
+        const { result } = await runActivation(makeContext());
+        assert.equal(result.status, 'existing');
+        assert.deepEqual(
+            mock.state.providers[0].models.map((model) => model.id),
+            ['default']
+        );
+        assert.equal(
+            mock.state.requests.filter((request) => request.method === 'PUT').length,
+            0
+        );
+    } finally {
+        await mock.close();
+    }
+});
+
 await test('没有 dsh 但已有 provider 时不误删误改', async () => {
     freshConfig();
     process.env.DSH_PATH = '/no/such/dsh';
@@ -1119,6 +1203,7 @@ await test('精确名称但命令可执行时不覆写用户 acpCommand/acpArgs'
     const provider = providerFixture({
         acpCommand: fs.realpathSync(custom),
         acpArgs: ['--manual'],
+        models: [{ id: 'keep-me', name: 'Keep Me' }],
     });
     const mock = await startMockAlma([provider]);
     try {

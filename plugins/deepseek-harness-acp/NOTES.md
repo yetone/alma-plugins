@@ -1,8 +1,19 @@
-# NOTES — 0.2.1 实现、测试与限制
+# NOTES — 0.3.0 实现、测试与限制
 
-版本 0.2.1，Alma 0.4.x，dsh 0.2.2-rc.1。
+版本 0.3.0，Alma 0.4.3155，dsh 0.3.0-rc.4（桌面版）。dsh 0.4.0-rc.1 的 ACP 接口未变。
 
-## 本版修复
+## 0.3.0 变更（2026-12-28）
+
+- 对齐 dsh 0.3+ 的 ACP 模型发现（`session/new` 的 `configOptions.model`）：
+  - 模型列表为空 → 启用 `/models/fetch` 拿到的真实模型，拿不到才写占位 `default`；
+  - 仅启用占位 `default` → 补上真实模型并保留 `default`（旧会话里的模型引用不失效）；
+  - 已有真实模型 → 不拉取、不写入；拉取失败保持原样（不发通知、不写 API）。
+- 测试修正：manifest 权限断言补 `network:localhost`，版本号 0.3.0；
+  新增 3 条模型同步用例（占位补全 / 已有真实模型不动 / 拉取失败原样）。
+- 真机 0.4.3155 + dsh 0.3.0-rc.4 验证：`/test`、直连 ACP prompt 均通过，
+  老 provider 从 `["default"]` 自动补成 `default + DeepSeek-V4.1-Flash + DeepSeek-V4-Pro`。
+
+## 0.2.1 修复
 
 | 编号 | 修复 |
 |------|------|
@@ -45,6 +56,19 @@ DSH_PATH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/
 文本来自 `session/update.agent_message_chunk`，必须包含 `ACP-LIVE-OK`。结果会
 单独记录，不能由 mock 测试代替。注册和 `/test` 需要 Alma 本地 API；直连
 prompt 本身不经过 loopback。
+
+### 0.3.0 验证记录（2026-12-28）
+
+- `node tests/run-tests.mjs`：**39/39 PASS**，总耗时 144.6 秒（含 120 秒长锁用例）。
+- 真机（Alma 0.4.3155 + `/Applications/DeepSeek Harness.app` 内置 dsh 0.3.0-rc.4）：
+  `tests/integration-real.mjs` 通过 `ok=true`；已有 provider 的模型从
+  `["default"]` 补为 `["default", "[\"deepseek-account\",\"deepseek-flash\"]", "[\"deepseek-account\",\"deepseek-v4-pro\"]"]`；
+  `/test` 通过（630ms / 517ms），直连 ACP `session/prompt` 返回 `ACP-LIVE-OK`。
+- 新发现的 dsh 0.3 ACP 行为：`initialize` 返回 `agentCapabilities.sessionCapabilities`
+  `{close,list,resume}`、`mcpCapabilities.http=true`；`session/new` 返回
+  `configOptions`（`model` 分组选项 + `reasoning_effort`）而不只是 sessionId。
+- npm 全局 `@deepseek-ai/dsh` 0.3.0-rc.3 缺 `require_builtin.node` 原生绑定、一启动
+  就崩，probe 仍会挡掉它（本机可用的是桌面版）。
 
 ### 0.2.1 发布前验证记录
 

@@ -34,7 +34,7 @@ export function runAcpPrompt({
     timeoutMs = 180000,
     clientInfo = {
         name: 'deepseek-harness-acp-integration',
-        version: '0.2.1',
+        version: '0.3.0',
     },
     logger = null,
 }) {

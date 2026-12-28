@@ -1,7 +1,9 @@
 # DeepSeek Harness (ACP) — Alma 插件
 
-把本机 **DeepSeek Harness（`dsh`）** 注册成 Alma 的 **ACP provider**。安装后可在
-模型选择器里选 `DeepSeek Harness (ACP) : default`。
+把本机 **DeepSeek Harness（`dsh`）** 注册成 Alma 的 **ACP provider**。
+dsh 0.3+ 会在 ACP `session/new` 的 `configOptions.model` 里公布可选模型；
+插件通过 Alma 的 `/models/fetch` 拿到后写入 provider，模型选择器里可直接选
+`DeepSeek-V4.1-Flash` / `DeepSeek-V4-Pro` 等，读不到时才退回占位 `default`。
 
 插件不是“看到文件就写配置”，而是：
 
@@ -10,6 +12,16 @@
 3. 不存在时创建；仅对插件精确命名的已有条目自动对齐；
 4. 调 Alma `/test` 做真实连接测试；
 5. 保证模型列表非空。
+
+## 0.3.0 重点
+
+- 对齐 dsh 0.3+ 的 ACP 模型发现：`session/new` 的 `configOptions.model` 会列出
+  真实模型，Alma 的 `models/fetch` 能读到；插件不再只写死占位 `default`。
+- 新装：模型列表为空时优先启用拉取到的真实模型，拿不到才写 `default`。
+- 老用户：已启用模型只有占位 `default` 时，自动补上真实模型（保留 `default`，
+  旧会话里的模型引用不受影响）；已有真实模型则不再拉取、不再改动。
+- 拉取失败时保持原样，不发通知、不写 API。
+- 权限声明补上 `network:localhost`（插件确实访问 Alma 本机 API），测试与之一致。
 
 ## 0.2.1 重点
 
@@ -33,7 +45,7 @@ deepseek-harness-acp/
 ├── NOTES.md
 ├── LICENSE
 └── tests/
-    ├── run-tests.mjs          # mock Alma + fake dsh，36 条
+    ├── run-tests.mjs          # mock Alma + fake dsh，39 条
     ├── acp-direct.mjs         # 无第三方依赖的 ACP 客户端
     └── integration-real.mjs   # 真实 Alma / dsh / prompt
 ```
@@ -54,6 +66,7 @@ cp -R manifest.json main.js package.json README.md NOTES.md LICENSE tests \
 
 | 权限 | 用途 |
 |------|------|
+| `network:localhost` | 访问 Alma 本机 REST API（`http://localhost:23001`） |
 | `notifications` | 注册成功、需要处理或锁冲突时提示 |
 | `filesystem:read` | 读取 `~/.config/alma/api-spec.md` 与检查 dsh 可执行文件 |
 
@@ -83,8 +96,10 @@ cp -R manifest.json main.js package.json README.md NOTES.md LICENSE tests \
    - 模糊名称或手工命名条目 → 只识别和测试，不改命令、参数、启用状态或模型。
 5. **连接测试**：新建的失败先 DELETE（3 次退避重试）；仍失败则禁用并通知。
    已有 provider 测试失败不会删除。
-6. **模型**：空列表时尝试 `/models/fetch`，再 PUT 兜底 `default`。这一步失败只
-   警告“provider 已就绪但模型列表为空”，不会把注册整体判失败。
+6. **模型**：空列表时调 `/models/fetch`（dsh 0.3+ 的模型来自 ACP
+   `configOptions.model`），拿不到再 PUT 兜底 `default`；已启用列表只有占位
+   `default` 时补上真实模型（保留 `default`）。已有真实模型就不动。
+   这一步失败只警告“provider 已就绪但模型列表为空”，不会把注册整体判失败。
 
 ## 配置项
 
@@ -107,8 +122,9 @@ node tests/run-tests.mjs
 npm test
 ```
 
-覆盖 36 条场景：16 条原有场景 + dispose 取消、活跃锁超过 120 秒、锁归属、
+覆盖 39 条场景：16 条原有场景 + dispose 取消、活跃锁超过 120 秒、锁归属、
 握手后崩溃、stdin EPIPE、POST 无 id/非 JSON、DELETE 500、模型 PUT 500、
+占位 `default` 自动补真实模型、已有真实模型不重复拉取、模型拉取失败保持原样、
 创建结果彻底不可查时保持 disabled、非 Alma 服务、自愈、无 dsh 不误删等。mock 只替换 Node `http.request`，
 请求构造、状态机、重试和响应解析仍走 `main.js` 的真实代码；dsh 使用临时 fake
 可执行文件。

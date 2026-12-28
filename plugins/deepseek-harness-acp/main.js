@@ -1,7 +1,7 @@
 /**
  * Alma 插件：把本机 DeepSeek Harness（dsh）自动注册为 ACP provider。
  *
- * 设计要点（0.2.1）：
+ * 设计要点（0.3.0）：
  *   1. dsh 候选不只检查“文件存在”，而是真跑一次 ACP initialize 握手；
  *      本机同时存在 npm 全局版（缺原生绑定、一启动就崩）和桌面版时，
  *      只有能真正启动的才会被选中。
@@ -10,6 +10,8 @@
  *   3. 新建 provider 后调用 Alma 的 /test 做真实连接测试；测试失败先重试 DELETE，
  *      仍失败则禁用，避免留下 enabled、无模型、不可用的僵尸条目。
  *   4. activate 立刻返回，注册流程在后台跑，绝不阻塞 Alma 启动。
+ *   5. 模型：dsh 0.3+ 在 session/new 的 configOptions.model 公布模型，经 Alma 的
+ *      /models/fetch 读取；空的或只有占位 default 的模型列表会补上真实模型。
  *
  * 只用 Node 内置模块，ESM 写法：目录里的 package.json 声明了 "type": "module"。
  * Alma 用 `import(url + "?t=" + Date.now())` 加载插件，ESM 的 URL 带时间戳，
@@ -23,7 +25,7 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 
-const PLUGIN_VERSION = '0.2.1';
+const PLUGIN_VERSION = '0.3.0';
 const PLUGIN_NAME = 'alma-plugin-deepseek-harness';
 const PROVIDER_NAME = 'DeepSeek Harness (ACP)';
 const PROVIDER_NAME_HINT = 'deepseek harness';
@@ -1225,8 +1227,12 @@ async function rollbackCreatedProvider(context, logger, state, providerId, testR
 }
 
 /**
- * 保证 provider 有可用模型。Alma 不会替 ACP provider 自动发现模型，
- * 空列表会让它在模型选择器里直接消失。
+ * 保证 provider 有可用模型。空列表会让它在模型选择器里直接消失。
+ *
+ * - 空列表：先拉取模型（dsh 0.3+ 会在 session/new 的 configOptions.model 里公布），
+ *   拉不到才退回占位 default。
+ * - 只有占位 default：dsh 0.3+ 能给出真实模型时把它们补进来，并保留 default
+ *   以免旧会话里的模型引用失效；拿不到就维持原样，不写 API。
  */
 async function ensureModels(providerId, logger, state, context) {
     try {
@@ -1236,11 +1242,14 @@ async function ensureModels(providerId, logger, state, context) {
         const provider = providers.find(
             (item) => item && String(item.id) === String(providerId)
         );
-        if (normalizeModelIds(provider?.models).length > 0) {
+        const existingIds = normalizeModelIds(provider?.models);
+        const placeholderOnly =
+            existingIds.length === 1 && existingIds[0] === FALLBACK_MODEL.id;
+        if (existingIds.length > 0 && !placeholderOnly) {
             return { ok: true, changed: false };
         }
 
-        let models = [];
+        let fetchedModels = [];
         try {
             const fetched = assert2xx(
                 await request(
@@ -1254,7 +1263,7 @@ async function ensureModels(providerId, logger, state, context) {
                 '拉取模型'
             );
             throwIfCancelled(state);
-            models = extractFetchedModels(fetched.json);
+            fetchedModels = extractFetchedModels(fetched.json);
         } catch (error) {
             if (isAbortError(error) || state?.cancelled) throw abortError();
             logger.warn(
@@ -1263,7 +1272,16 @@ async function ensureModels(providerId, logger, state, context) {
         }
 
         throwIfCancelled(state);
-        if (models.length === 0) models = [{ ...FALLBACK_MODEL }];
+        let models;
+        if (existingIds.length === 0) {
+            models = fetchedModels.length > 0 ? fetchedModels : [{ ...FALLBACK_MODEL }];
+        } else {
+            const extras = fetchedModels.filter((model) => model.id !== FALLBACK_MODEL.id);
+            if (extras.length === 0) {
+                return { ok: true, changed: false };
+            }
+            models = [{ ...FALLBACK_MODEL }, ...extras];
+        }
 
         assert2xx(
             await request(

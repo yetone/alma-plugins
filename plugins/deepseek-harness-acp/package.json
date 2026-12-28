@@ -1,6 +1,6 @@
 {
   "name": "alma-plugin-deepseek-harness-acp",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Alma plugin: register DeepSeek Harness (dsh) as an ACP provider",
   "private": true,
   "type": "module",
