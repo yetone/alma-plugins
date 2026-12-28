@@ -1,0 +1,47 @@
+{
+  "id": "wecom-channel",
+  "name": "企业微信智能机器人",
+  "version": "1.2.0",
+  "author": {
+    "url": "https://github.com/allen9511282",
+    "name": "allen9511282"
+  },
+  "description": "为每个企业微信智能机器人注册独立渠道，分别绑定 Alma 机器人",
+  "main": "main.mjs",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "integration",
+  "permissions": [
+    "channels:register",
+    "notifications",
+    "network:domain:openws.work.weixin.qq.com"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "manage",
+        "title": "企业微信：管理机器人"
+      },
+      {
+        "id": "configure",
+        "title": "企业微信：添加机器人或更新密钥"
+      },
+      {
+        "id": "status",
+        "title": "企业微信：连接状态"
+      },
+      {
+        "title": "企业微信：重命名渠道",
+        "id": "rename"
+      },
+      {
+        "title": "企业微信：移除机器人",
+        "id": "remove"
+      }
+    ]
+  }
+}
