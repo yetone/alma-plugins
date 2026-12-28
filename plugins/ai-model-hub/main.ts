@@ -431,6 +431,95 @@ export async function activate(context: any) {
 
   const fmtNum = (n: number) => Math.abs(n - Math.round(n)) < 0.005 ? Math.round(n).toLocaleString('en-US') : n.toFixed(2)
 
+  // ---- Same-model, multi-channel speed benchmark ----
+  const BENCH_PROMPTS = [
+    { label: '长输出（推荐：测吐字速度，约 200 字）', value: 'long', prompt: '请写一段约 200 字的中文介绍，主题是秋天，不要使用列表或标题。', max_tokens: 512 },
+    { label: '短回复（测首字延迟）', value: 'short', prompt: '请只回复两个字：成功', max_tokens: 64 },
+    { label: '代码题（测长文本生成）', value: 'code', prompt: '请用 JavaScript 写一个防抖函数 debounce，并附上简短说明。', max_tokens: 768 },
+  ]
+
+  async function runBenchmark() {
+    const ui = context.ui || {}
+    if (!ui.showQuickPick) return
+    const h: any = await proxyHealth(proxy.port)
+    const signedIn = PLATFORMS.filter((p) => !!h?.platforms?.[p.key]?.signedIn)
+    if (!signedIn.length) { ui.showNotification?.('请先登录至少一个平台', { type: 'info' }); return }
+
+    // Collect each platform's model catalog (in parallel) and group by lowercase model id
+    const catalogs = await Promise.all(signedIn.map(async (p) => {
+      try { return { key: p.key, name: p.name, models: (await pGet(base(), p.key, 'models')).models || [] } }
+      catch { return { key: p.key, name: p.name, models: [] } }
+    }))
+    const byModel = new Map<string, Map<string, string>>() // lower -> key -> exact id
+    for (const c of catalogs) {
+      for (const m of c.models) {
+        const id = String(m?.id || '')
+        if (!id) continue
+        const low = id.toLowerCase()
+        if (!byModel.has(low)) byModel.set(low, new Map())
+        byModel.get(low)!.set(c.key, id)
+      }
+    }
+    const shared = [...byModel.entries()]
+      .filter(([, chans]) => chans.size >= 2)
+      .sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))
+    if (!shared.length) { ui.showNotification?.('当前已登录平台之间没有共同的模型 ID', { type: 'info' }); return }
+
+    const modelPick = await ui.showQuickPick(
+      shared.map(([low, chans]) => ({
+        label: [...chans.values()][0],
+        description: `${chans.size} 个渠道`,
+        detail: [...chans.keys()].map((k) => P_BY_KEY[k]?.name || k).join(' · '),
+        value: low,
+      })),
+      { title: '同模型多渠道测速 · 选择模型', placeholder: '只列出已登录平台共有的模型' },
+    )
+    const lowKey = typeof modelPick === 'string' ? modelPick : modelPick?.value
+    if (!lowKey) return
+    const chans = byModel.get(lowKey)!
+
+    const presetPick = await ui.showQuickPick(
+      BENCH_PROMPTS.map((p) => ({ label: p.label, value: p.value })),
+      { title: '选择测试内容', placeholder: '同一提示词在所有渠道并发测试，会消耗少量真实额度' },
+    )
+    const presetVal = typeof presetPick === 'string' ? presetPick : presetPick?.value
+    if (!presetVal) return
+    const preset = BENCH_PROMPTS.find((p) => p.value === presetVal) || BENCH_PROMPTS[0]
+
+    ui.showNotification?.(`正在并发测速 ${chans.size} 个渠道（${preset.label}）…`, { type: 'info', duration: 3000 })
+    let resp: any
+    try {
+      const r = await fetch(`${base()}/benchmark`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: lowKey, prompt: preset.prompt, max_tokens: preset.max_tokens, platforms: [...chans.keys()] }),
+        signal: AbortSignal.timeout(150000),
+      })
+      resp = await r.json()
+    } catch (e: any) {
+      ui.showNotification?.(`测速失败：${e?.message || e}`, { type: 'error' })
+      return
+    }
+    const results = Array.isArray(resp?.results) ? resp.results : []
+    const okRes = results.filter((r: any) => r.ok)
+    const summary = okRes.map((r: any) => `${r.name} ${r.tokensPerSec} tok/s（首字 ${(r.ttfbMs / 1000).toFixed(1)}s）`).join('；')
+    ui.showNotification?.(summary ? `测速完成：${summary}` : '测速完成：所有渠道均失败', { type: 'info', duration: 12000 })
+
+    const options = results.map((r: any, idx: number) => ({
+      label: `${idx === 0 && r.ok ? '🏆 ' : ''}${r.name || P_BY_KEY[r.platform]?.name || r.platform} · ${r.ok ? `${r.tokensPerSec} tok/s` : '失败'}`,
+      detail: r.ok
+        ? `首字 ${(r.ttfbMs / 1000).toFixed(2)}s · 总 ${(r.totalMs / 1000).toFixed(2)}s · 输出 ${r.outputTokens} tok${r.tokensEstimated ? '（估算）' : ''} · ${r.outputChars} 字`
+        : String(r.error || '未知错误').slice(0, 160),
+      value: `detail:${idx}`,
+    }))
+    options.push({ label: '重新测一次…', value: 'again' })
+    const picked = await ui.showQuickPick(options, {
+      title: `测速结果 · ${[...chans.values()][0]}（按 tok/s 排序）`,
+      placeholder: '结果会消耗真实额度，数值受当时网络与上游负载影响',
+    })
+    const v = typeof picked === 'string' ? picked : picked?.value
+    if (v === 'again') return runBenchmark()
+  }
+
   // ---- per-platform cache (menu opens instantly; data refreshed on demand) ----
   type PlatCache = { balStr: string; claimable: boolean; checkKnown: boolean; at: number }
   const menuCache: Record<string, PlatCache> = {}
@@ -491,6 +580,7 @@ export async function activate(context: any) {
       })
     }
 
+    options.push({ label: '📊 同模型多渠道测速对比…', value: 'benchmark' })
     options.push({ label: '刷新全部实时积分', value: 'refresh-all' })
     if (rows.some((r) => r.claimable)) {
       options.push({ label: `一键领取全部可领积分（${rows.filter((r) => r.claimable).length} 个平台）`, value: 'claim-all' })
@@ -508,6 +598,7 @@ export async function activate(context: any) {
     const val: string | undefined = typeof picked === 'string' ? picked : picked?.value
     if (!val) return
 
+    if (val === 'benchmark') { await runBenchmark(); return openMainMenu() }
     if (val === 'refresh-all') {
       ui.showNotification?.('正在刷新所有平台积分…', { type: 'info', duration: 2000 })
       await Promise.all(signedInKeys.map((k) => fetchPlatStatus(k, true).catch(() => null)))
