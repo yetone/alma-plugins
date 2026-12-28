@@ -1,0 +1,726 @@
+{
+  "id": "oh-my-alma",
+  "name": "OhMyAlma",
+  "version": "1.0.0",
+  "description": "Local-only, read-only AI token, live tok/s & cost monitor for Alma and local AI CLIs (Claude Code / Codex / Antigravity / Gemini / Pi / extra folders) with WAL-safe isolated subprocess scanning + 16 WCAG-checked themes (6 Inkstone + 10 Texzi Origami Glass). No auth, no proxy, no telemetry.",
+  "author": {
+    "name": "wahaha1024",
+    "url": "https://github.com/wahaha1024"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "repository": "https://github.com/wahaha1024/OhMyAlma",
+  "homepage": "https://github.com/wahaha1024/OhMyAlma#readme",
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": [
+    "ui",
+    "theme"
+  ],
+  "permissions": [
+    "notifications",
+    "filesystem:read",
+    "filesystem:write",
+    "network:fetch",
+    "network:localhost",
+    "settings:read",
+    "settings:write",
+    "chat:read",
+    "chat:write",
+    "system:openExternal",
+    "ui:webview",
+    "process:spawn"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "keywords": [
+    "token",
+    "usage",
+    "cost",
+    "monitor",
+    "inkstone",
+    "theme",
+    "liquid-glass"
+  ],
+  "contributes": {
+    "themes": [
+      {
+        "id": "inkstone-qingci",
+        "label": "Inkstone Qingci (青瓷)",
+        "type": "light",
+        "colors": {
+          "background": "#e8f0ec",
+          "foreground": "#2b333e",
+          "card": "#f2f8f4",
+          "cardForeground": "#2b333e",
+          "popover": "#f7fbf9",
+          "popoverForeground": "#2b333e",
+          "primary": "#126e82",
+          "primaryForeground": "#f2f8f4",
+          "secondary": "#dfe9e2",
+          "secondaryForeground": "#2b333e",
+          "muted": "#d7e2da",
+          "mutedForeground": "#495554",
+          "accent": "#d1dcd4",
+          "accentForeground": "#2b333e",
+          "error": "#82111f",
+          "border": "#c7d5cc",
+          "input": "#edf4ef",
+          "ring": "#126e82",
+          "sidebar": "#e1eae4",
+          "sidebarForeground": "#2b333e",
+          "sidebarAccent": "#d3dfd8",
+          "sidebarAccentForeground": "#2b333e",
+          "sidebarBorder": "#d6e2da",
+          "chatUserBg": "#d7e4de",
+          "chatUserForeground": "#2b333e"
+        }
+      },
+      {
+        "id": "inkstone-xuanmo",
+        "label": "Inkstone Xuanmo (玄墨)",
+        "type": "dark",
+        "colors": {
+          "background": "#14131a",
+          "foreground": "#d4cec4",
+          "card": "#201f2b",
+          "cardForeground": "#d4cec4",
+          "popover": "#2b2a36",
+          "popoverForeground": "#d4cec4",
+          "primary": "#619ac3",
+          "primaryForeground": "#14131a",
+          "secondary": "#24222e",
+          "secondaryForeground": "#d4cec4",
+          "muted": "#2a2836",
+          "mutedForeground": "#ada599",
+          "accent": "#302e3c",
+          "accentForeground": "#d4cec4",
+          "error": "#e25737",
+          "border": "#343240",
+          "input": "#1e1d27",
+          "ring": "#619ac3",
+          "sidebar": "#0c0b10",
+          "sidebarForeground": "#d4cec4",
+          "sidebarAccent": "#1f1e29",
+          "sidebarAccentForeground": "#d4cec4",
+          "sidebarBorder": "#262430",
+          "chatUserBg": "#272a3a",
+          "chatUserForeground": "#d4cec4"
+        }
+      },
+      {
+        "id": "inkstone-xuanzhi",
+        "label": "Inkstone Xuanzhi (宣纸)",
+        "type": "light",
+        "colors": {
+          "background": "#f7f4ed",
+          "foreground": "#35322d",
+          "card": "#fffdf8",
+          "cardForeground": "#35322d",
+          "popover": "#fffef9",
+          "popoverForeground": "#35322d",
+          "primary": "#0f59a4",
+          "primaryForeground": "#f7f4ed",
+          "secondary": "#ede7db",
+          "secondaryForeground": "#35322d",
+          "muted": "#e4dbcc",
+          "mutedForeground": "#554f45",
+          "accent": "#e3dacb",
+          "accentForeground": "#35322d",
+          "error": "#c23142",
+          "border": "#d6ccb9",
+          "input": "#fbf8f1",
+          "ring": "#0f59a4",
+          "sidebar": "#f1ece2",
+          "sidebarForeground": "#35322d",
+          "sidebarAccent": "#e6decf",
+          "sidebarAccentForeground": "#35322d",
+          "sidebarBorder": "#e7dfd1",
+          "chatUserBg": "#eae3d5",
+          "chatUserForeground": "#35322d"
+        }
+      },
+      {
+        "id": "inkstone-xuanzhi-dimmed",
+        "label": "Inkstone Xuanzhi Dimmed (宣纸 Dimmed)",
+        "type": "light",
+        "colors": {
+          "background": "#e9e2d4",
+          "foreground": "#2f2b25",
+          "card": "#f1ebdf",
+          "cardForeground": "#2f2b25",
+          "popover": "#f5f0e5",
+          "popoverForeground": "#2f2b25",
+          "primary": "#144a74",
+          "primaryForeground": "#f3eee3",
+          "secondary": "#e0d8c7",
+          "secondaryForeground": "#2f2b25",
+          "muted": "#d8cebb",
+          "mutedForeground": "#4b463c",
+          "accent": "#d5cbb7",
+          "accentForeground": "#2f2b25",
+          "error": "#82111f",
+          "border": "#cbc0ab",
+          "input": "#eee7d9",
+          "ring": "#144a74",
+          "sidebar": "#e3dbcb",
+          "sidebarForeground": "#2f2b25",
+          "sidebarAccent": "#d9d0be",
+          "sidebarAccentForeground": "#2f2b25",
+          "sidebarBorder": "#ded4c2",
+          "chatUserBg": "#dcd3c1",
+          "chatUserForeground": "#2f2b25"
+        }
+      },
+      {
+        "id": "inkstone-xuanmo-dimmed",
+        "label": "Inkstone Xuanmo Dimmed (玄墨 Dimmed)",
+        "type": "dark",
+        "colors": {
+          "background": "#19181e",
+          "foreground": "#d8d2c6",
+          "card": "#24232d",
+          "cardForeground": "#d8d2c6",
+          "popover": "#2b2933",
+          "popoverForeground": "#d8d2c6",
+          "primary": "#66a9c9",
+          "primaryForeground": "#19181e",
+          "secondary": "#232129",
+          "secondaryForeground": "#d8d2c6",
+          "muted": "#292732",
+          "mutedForeground": "#b0a99f",
+          "accent": "#2e2c36",
+          "accentForeground": "#d8d2c6",
+          "error": "#e25737",
+          "border": "#393643",
+          "input": "#22212a",
+          "ring": "#66a9c9",
+          "sidebar": "#111015",
+          "sidebarForeground": "#d8d2c6",
+          "sidebarAccent": "#22212a",
+          "sidebarAccentForeground": "#d8d2c6",
+          "sidebarBorder": "#2a2832",
+          "chatUserBg": "#2a2d3b",
+          "chatUserForeground": "#d8d2c6"
+        }
+      },
+      {
+        "id": "inkstone-canghai",
+        "label": "Inkstone Canghai (沧海)",
+        "type": "dark",
+        "colors": {
+          "background": "#0d1822",
+          "foreground": "#c8d4dd",
+          "card": "#162633",
+          "cardForeground": "#c8d4dd",
+          "popover": "#1f3340",
+          "popoverForeground": "#c8d4dd",
+          "primary": "#63bbd0",
+          "primaryForeground": "#0d1822",
+          "secondary": "#172733",
+          "secondaryForeground": "#c8d4dd",
+          "muted": "#1a2c38",
+          "mutedForeground": "#9aadbb",
+          "accent": "#20323f",
+          "accentForeground": "#c8d4dd",
+          "error": "#e25737",
+          "border": "#29404f",
+          "input": "#152430",
+          "ring": "#63bbd0",
+          "sidebar": "#070f16",
+          "sidebarForeground": "#c8d4dd",
+          "sidebarAccent": "#162633",
+          "sidebarAccentForeground": "#c8d4dd",
+          "sidebarBorder": "#1b2b36",
+          "chatUserBg": "#1d3242",
+          "chatUserForeground": "#c8d4dd"
+        }
+      },
+      {
+        "id": "texzi-soft-ribbon-light",
+        "label": "Texzi Soft Ribbon Light (柔光缎带·浅色)",
+        "type": "light",
+        "colors": {
+          "background": "#fcfcfe",
+          "foreground": "#181b25",
+          "card": "#f6f7fb",
+          "cardForeground": "#181b25",
+          "popover": "#ffffff",
+          "popoverForeground": "#181b25",
+          "primary": "#5b50e6",
+          "primaryForeground": "#fcfcfe",
+          "secondary": "#eef0f7",
+          "secondaryForeground": "#181b25",
+          "muted": "#eef0f7",
+          "mutedForeground": "#596276",
+          "accent": "#eae9fb",
+          "accentForeground": "#181b25",
+          "error": "#a32c3a",
+          "border": "#dcdde2",
+          "input": "#f6f7fb",
+          "ring": "#5b50e6",
+          "sidebar": "#f1f2fa",
+          "sidebarForeground": "#181b25",
+          "sidebarAccent": "#eae9fb",
+          "sidebarAccentForeground": "#181b25",
+          "sidebarBorder": "#e9e9ed",
+          "chatUserBg": "#eef0f7",
+          "chatUserForeground": "#181b25"
+        }
+      },
+      {
+        "id": "texzi-soft-ribbon-dark",
+        "label": "Texzi Soft Ribbon Dark (柔光缎带·深色)",
+        "type": "dark",
+        "colors": {
+          "background": "#151923",
+          "foreground": "#e9edf6",
+          "card": "#1b202d",
+          "cardForeground": "#e9edf6",
+          "popover": "#212737",
+          "popoverForeground": "#e9edf6",
+          "primary": "#9b92ff",
+          "primaryForeground": "#171927",
+          "secondary": "#212737",
+          "secondaryForeground": "#e9edf6",
+          "muted": "#2d3342",
+          "mutedForeground": "#a4aebf",
+          "accent": "#2d3342",
+          "accentForeground": "#e9edf6",
+          "error": "#ff9ca6",
+          "border": "#333740",
+          "input": "#1b202d",
+          "ring": "#9b92ff",
+          "sidebar": "#121520",
+          "sidebarForeground": "#e9edf6",
+          "sidebarAccent": "#1b202d",
+          "sidebarAccentForeground": "#e9edf6",
+          "sidebarBorder": "#272a34",
+          "chatUserBg": "#212737",
+          "chatUserForeground": "#e9edf6"
+        }
+      },
+      {
+        "id": "texzi-indigo-sea-light",
+        "label": "Texzi Indigo Sea Light (靛蓝夜海·浅色)",
+        "type": "light",
+        "colors": {
+          "background": "#f9fbfe",
+          "foreground": "#101b30",
+          "card": "#eff4fb",
+          "cardForeground": "#101b30",
+          "popover": "#ffffff",
+          "popoverForeground": "#101b30",
+          "primary": "#2552b8",
+          "primaryForeground": "#f9fbfe",
+          "secondary": "#e5edf8",
+          "secondaryForeground": "#101b30",
+          "muted": "#e5edf8",
+          "mutedForeground": "#4b5d7a",
+          "accent": "#dfeafa",
+          "accentForeground": "#101b30",
+          "error": "#a82a3e",
+          "border": "#d6dbe3",
+          "input": "#eff4fb",
+          "ring": "#2552b8",
+          "sidebar": "#e9f0fa",
+          "sidebarForeground": "#101b30",
+          "sidebarAccent": "#dfeafa",
+          "sidebarAccentForeground": "#101b30",
+          "sidebarBorder": "#e3e6ed",
+          "chatUserBg": "#e5edf8",
+          "chatUserForeground": "#101b30"
+        }
+      },
+      {
+        "id": "texzi-indigo-sea-dark",
+        "label": "Texzi Indigo Sea Dark (靛蓝夜海·深色)",
+        "type": "dark",
+        "colors": {
+          "background": "#0e1524",
+          "foreground": "#e6effb",
+          "card": "#141e33",
+          "cardForeground": "#e6effb",
+          "popover": "#1b2842",
+          "popoverForeground": "#e6effb",
+          "primary": "#74a9ff",
+          "primaryForeground": "#0c1527",
+          "secondary": "#1b2842",
+          "secondaryForeground": "#e6effb",
+          "muted": "#27344d",
+          "mutedForeground": "#9ab0ce",
+          "accent": "#27344d",
+          "accentForeground": "#e6effb",
+          "error": "#ff99a8",
+          "border": "#253245",
+          "input": "#141e33",
+          "ring": "#74a9ff",
+          "sidebar": "#0b1120",
+          "sidebarForeground": "#e6effb",
+          "sidebarAccent": "#141e33",
+          "sidebarAccentForeground": "#e6effb",
+          "sidebarBorder": "#1c2638",
+          "chatUserBg": "#1b2842",
+          "chatUserForeground": "#e6effb"
+        }
+      },
+      {
+        "id": "texzi-autumn-glow-light",
+        "label": "Texzi Autumn Glow Light (秋日暖照·浅色)",
+        "type": "light",
+        "colors": {
+          "background": "#fcfbf7",
+          "foreground": "#20261f",
+          "card": "#f4f2ea",
+          "cardForeground": "#20261f",
+          "popover": "#ffffff",
+          "popoverForeground": "#20261f",
+          "primary": "#356b52",
+          "primaryForeground": "#fcfbf7",
+          "secondary": "#eceae0",
+          "secondaryForeground": "#20261f",
+          "muted": "#eceae0",
+          "mutedForeground": "#586356",
+          "accent": "#e5eae0",
+          "accentForeground": "#20261f",
+          "error": "#a6333a",
+          "border": "#dcddd7",
+          "input": "#f4f2ea",
+          "ring": "#356b52",
+          "sidebar": "#f4f1e8",
+          "sidebarForeground": "#20261f",
+          "sidebarAccent": "#e5eae0",
+          "sidebarAccentForeground": "#20261f",
+          "sidebarBorder": "#e7e8e3",
+          "chatUserBg": "#eceae0",
+          "chatUserForeground": "#20261f"
+        }
+      },
+      {
+        "id": "texzi-autumn-glow-dark",
+        "label": "Texzi Autumn Glow Dark (秋日暖照·深色)",
+        "type": "dark",
+        "colors": {
+          "background": "#151815",
+          "foreground": "#ecece4",
+          "card": "#1c201b",
+          "cardForeground": "#ecece4",
+          "popover": "#242a23",
+          "popoverForeground": "#ecece4",
+          "primary": "#8cc9ac",
+          "primaryForeground": "#141c17",
+          "secondary": "#242a23",
+          "secondaryForeground": "#ecece4",
+          "muted": "#30362f",
+          "mutedForeground": "#acb4a6",
+          "accent": "#30362f",
+          "accentForeground": "#ecece4",
+          "error": "#f59ca0",
+          "border": "#353833",
+          "input": "#1c201b",
+          "ring": "#8cc9ac",
+          "sidebar": "#131613",
+          "sidebarForeground": "#ecece4",
+          "sidebarAccent": "#1c201b",
+          "sidebarAccentForeground": "#ecece4",
+          "sidebarBorder": "#282b27",
+          "chatUserBg": "#242a23",
+          "chatUserForeground": "#ecece4"
+        }
+      },
+      {
+        "id": "texzi-burgundy-amber-light",
+        "label": "Texzi Burgundy Amber Light (酒红琥珀·浅色)",
+        "type": "light",
+        "colors": {
+          "background": "#fdfbfa",
+          "foreground": "#26171c",
+          "card": "#f8f2f0",
+          "cardForeground": "#26171c",
+          "popover": "#ffffff",
+          "popoverForeground": "#26171c",
+          "primary": "#8f1d48",
+          "primaryForeground": "#fdfbfa",
+          "secondary": "#f1e7e4",
+          "secondaryForeground": "#26171c",
+          "muted": "#f1e7e4",
+          "mutedForeground": "#695058",
+          "accent": "#f3e2e4",
+          "accentForeground": "#26171c",
+          "error": "#a82234",
+          "border": "#dfd7d8",
+          "input": "#f8f2f0",
+          "ring": "#8f1d48",
+          "sidebar": "#f8f0ef",
+          "sidebarForeground": "#26171c",
+          "sidebarAccent": "#f3e2e4",
+          "sidebarAccentForeground": "#26171c",
+          "sidebarBorder": "#ebe4e5",
+          "chatUserBg": "#f1e7e4",
+          "chatUserForeground": "#26171c"
+        }
+      },
+      {
+        "id": "texzi-burgundy-amber-dark",
+        "label": "Texzi Burgundy Amber Dark (酒红琥珀·深色)",
+        "type": "dark",
+        "colors": {
+          "background": "#181216",
+          "foreground": "#f4eaef",
+          "card": "#21181e",
+          "cardForeground": "#f4eaef",
+          "popover": "#2b1f27",
+          "popoverForeground": "#f4eaef",
+          "primary": "#ec7d9e",
+          "primaryForeground": "#1f1117",
+          "secondary": "#2b1f27",
+          "secondaryForeground": "#f4eaef",
+          "muted": "#372b33",
+          "mutedForeground": "#bca6b0",
+          "accent": "#372b33",
+          "accentForeground": "#f4eaef",
+          "error": "#ff929e",
+          "border": "#3b3136",
+          "input": "#21181e",
+          "ring": "#ec7d9e",
+          "sidebar": "#181014",
+          "sidebarForeground": "#f4eaef",
+          "sidebarAccent": "#21181e",
+          "sidebarAccentForeground": "#f4eaef",
+          "sidebarBorder": "#2e262a",
+          "chatUserBg": "#2b1f27",
+          "chatUserForeground": "#f4eaef"
+        }
+      },
+      {
+        "id": "texzi-mist-white-light",
+        "label": "Texzi Mist White Light (素白微岚·浅色)",
+        "type": "light",
+        "colors": {
+          "background": "#ffffff",
+          "foreground": "#1d222b",
+          "card": "#f5f6f8",
+          "cardForeground": "#1d222b",
+          "popover": "#ffffff",
+          "popoverForeground": "#1d222b",
+          "primary": "#394b61",
+          "primaryForeground": "#ffffff",
+          "secondary": "#eceff3",
+          "secondaryForeground": "#1d222b",
+          "muted": "#eceff3",
+          "mutedForeground": "#586170",
+          "accent": "#e8ecf2",
+          "accentForeground": "#1d222b",
+          "error": "#a1343f",
+          "border": "#dfe0e1",
+          "input": "#f5f6f8",
+          "ring": "#394b61",
+          "sidebar": "#f3f5f7",
+          "sidebarForeground": "#1d222b",
+          "sidebarAccent": "#e8ecf2",
+          "sidebarAccentForeground": "#1d222b",
+          "sidebarBorder": "#ececed",
+          "chatUserBg": "#eceff3",
+          "chatUserForeground": "#1d222b"
+        }
+      },
+      {
+        "id": "texzi-mist-white-dark",
+        "label": "Texzi Mist White Dark (素白微岚·深色)",
+        "type": "dark",
+        "colors": {
+          "background": "#14161a",
+          "foreground": "#eceff4",
+          "card": "#1b1e24",
+          "cardForeground": "#eceff4",
+          "popover": "#23272f",
+          "popoverForeground": "#eceff4",
+          "primary": "#b8cbe0",
+          "primaryForeground": "#14171d",
+          "secondary": "#23272f",
+          "secondaryForeground": "#eceff4",
+          "muted": "#2f333b",
+          "mutedForeground": "#a6aeb9",
+          "accent": "#2f333b",
+          "accentForeground": "#eceff4",
+          "error": "#f29ea6",
+          "border": "#323439",
+          "input": "#1b1e24",
+          "ring": "#b8cbe0",
+          "sidebar": "#121519",
+          "sidebarForeground": "#eceff4",
+          "sidebarAccent": "#1b1e24",
+          "sidebarAccentForeground": "#eceff4",
+          "sidebarBorder": "#26282d",
+          "chatUserBg": "#23272f",
+          "chatUserForeground": "#eceff4"
+        }
+      }
+    ],
+    "commands": [
+      {
+        "id": "openPanel",
+        "title": "OhMyAlma: 打开/切换用量监控面板",
+        "category": "OhMyAlma"
+      },
+      {
+        "id": "refresh",
+        "title": "OhMyAlma: 立即全量刷新 Token 数据",
+        "category": "OhMyAlma"
+      },
+      {
+        "id": "copyTodaySummary",
+        "title": "OhMyAlma: 复制今日用量与费用摘要",
+        "category": "OhMyAlma"
+      },
+      {
+        "id": "switchInkstoneTheme",
+        "title": "OhMyAlma: 快速切换主题（墨观 + 折纸玻璃）",
+        "category": "OhMyAlma"
+      },
+      {
+        "id": "syncInkstoneThemes",
+        "title": "OhMyAlma: 同步 16 套完整主题至 Alma 自定义主题库",
+        "category": "OhMyAlma"
+      }
+    ],
+    "configuration": {
+      "title": "OhMyAlma 设置",
+      "properties": {
+        "defaultView": {
+          "type": "string",
+          "enum": [
+            "overview",
+            "monitor",
+            "breakdown",
+            "live",
+            "settings"
+          ],
+          "default": "overview",
+          "description": "默认展示视图（overview / monitor / breakdown / live）"
+        },
+        "defaultRange": {
+          "type": "string",
+          "enum": [
+            "today",
+            "7d",
+            "30d",
+            "month",
+            "90d",
+            "all"
+          ],
+          "default": "7d",
+          "description": "默认时间范围"
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD",
+            "CNY"
+          ],
+          "default": "USD",
+          "description": "费用显示货币单位"
+        },
+        "usdToCny": {
+          "type": "number",
+          "default": 7.25,
+          "description": "美元兑人民币汇率"
+        },
+        "refreshSec": {
+          "type": "number",
+          "default": 60,
+          "minimum": 0,
+          "description": "自动刷新间隔（秒，0 为关闭，最小 5 秒）"
+        },
+        "contextWarnK": {
+          "type": "number",
+          "default": 400,
+          "description": "上下文黄灯预警阈值（k tokens）"
+        },
+        "contextDangerK": {
+          "type": "number",
+          "default": 500,
+          "description": "上下文红灯高危阈值（k tokens）"
+        },
+        "enableAlma": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 Alma 原生 Token 数据源（读取 chat_threads.db）"
+        },
+        "includeAlmaAux": {
+          "type": "boolean",
+          "default": true,
+          "description": "统计 Alma 后台辅助 Token（记忆提取、标题与工具调用 aux_usage_records）"
+        },
+        "dedupeAlmaAcp": {
+          "type": "boolean",
+          "default": true,
+          "description": "自动去重由本地 CLI 已扫描的 Alma ACP 桥接记录（如 antigravity-acp / claude-acp）"
+        },
+        "almaDbPath": {
+          "type": "string",
+          "default": "",
+          "description": "自定义 Alma chat_threads.db 路径（留空则自动探测）"
+        },
+        "enableClaude": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 Claude Code 数据源"
+        },
+        "enableCodex": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 Codex CLI 数据源"
+        },
+        "enableAntigravity": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 Antigravity 数据源"
+        },
+        "enableGemini": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 Gemini CLI 数据源"
+        },
+        "enablePi": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 Pi Agent 数据源"
+        },
+        "extraFolders": {
+          "type": "string",
+          "default": "",
+          "description": "额外本地目录（每行一个路径）"
+        },
+        "showBudgetStrip": {
+          "type": "boolean",
+          "default": false,
+          "description": "在概览页显示预算水位预警条"
+        },
+        "dailyBudgetUsd": {
+          "type": "number",
+          "default": 0,
+          "description": "每日费用预算预警（USD，0 为关闭）"
+        },
+        "monthlyBudgetUsd": {
+          "type": "number",
+          "default": 0,
+          "description": "每月费用预算预警（USD，0 为关闭）"
+        },
+        "claudeDir": {
+          "type": "string",
+          "default": "",
+          "description": "自定义 Claude 配置目录（CLAUDE_CONFIG_DIR）"
+        },
+        "codexDir": {
+          "type": "string",
+          "default": "",
+          "description": "自定义 Codex 目录（CODEX_HOME）"
+        }
+      }
+    }
+  }
+}

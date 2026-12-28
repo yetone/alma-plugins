@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-28T08:02:02.850Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,24 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "oh-my-alma",
+            "name": "OhMyAlma",
+            "version": "1.0.0",
+            "description": "Local-only, read-only token, live tok/s and cost monitor for Alma and local AI CLIs, with 16 WCAG-checked themes (6 Inkstone + 10 Texzi Origami Glass). No auth, no proxy, no telemetry.",
+            "author": {
+                "name": "wahaha1024",
+                "url": "https://github.com/wahaha1024"
+            },
+            "homepage": "https://github.com/wahaha1024/OhMyAlma",
+            "type": ["ui", "theme"],
+            "tags": ["tokens", "cost", "usage", "monitor", "themes", "status-bar"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/oh-my-alma",
             "downloads": 0,
             "rating": 0,
             "featured": false

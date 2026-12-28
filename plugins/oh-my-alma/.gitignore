@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Dependencies & build output
+node_modules/
+dist/
+coverage/
+*.tgz
+
+# Logs & local env
+*.log
+.env
+.env.*
+
+# Local scratch
+tmp/
+plugin-cache/

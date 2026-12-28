@@ -1,0 +1,39 @@
+{
+  "name": "oh-my-alma",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Liquid Glass AI Token, live tok/s & cost monitor (Alma + local AI CLIs) + 16 themes (6 Inkstone + 10 Texzi Origami Glass) for Alma.",
+  "license": "MIT",
+  "author": {
+    "name": "wahaha1024",
+    "url": "https://github.com/wahaha1024"
+  },
+  "homepage": "https://github.com/wahaha1024/OhMyAlma#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wahaha1024/OhMyAlma.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wahaha1024/OhMyAlma/issues"
+  },
+  "keywords": [
+    "alma",
+    "alma-plugin",
+    "token-usage",
+    "cost-monitor",
+    "ai",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "themes",
+    "wcag"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/oh-my-alma.test.mjs",
+    "sync": "mkdir -p ~/.config/alma/plugins/oh-my-alma && rsync -a --delete --exclude '.git' --exclude '.github' --exclude 'node_modules' --exclude 'tests' ./ ~/.config/alma/plugins/oh-my-alma/ && curl -fsS -X POST http://127.0.0.1:23001/api/plugins/refresh"
+  }
+}

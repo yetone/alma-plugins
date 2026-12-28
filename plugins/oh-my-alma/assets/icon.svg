@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="omtBlue" cx="24%" cy="22%" r="62%">
+      <stop offset="0%" stop-color="#7CA6E8" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#7CA6E8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="omtMint" cx="80%" cy="24%" r="60%">
+      <stop offset="0%" stop-color="#7ED0B0" stop-opacity="0.86"/>
+      <stop offset="100%" stop-color="#7ED0B0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="omtMintLow" cx="22%" cy="80%" r="55%">
+      <stop offset="0%" stop-color="#7ED0B0" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#7ED0B0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="omtLav" cx="82%" cy="82%" r="64%">
+      <stop offset="0%" stop-color="#B59EE0" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#B59EE0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="omtGlassBase" x1="12" y1="10" x2="116" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#F6FAFF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.56"/>
+    </linearGradient>
+    <linearGradient id="omtRim" x1="14" y1="10" x2="114" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="38%" stop-color="#DCEBFF" stop-opacity="0.62"/>
+      <stop offset="72%" stop-color="#D4F2E7" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="omtRing" x1="36" y1="32" x2="92" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#EBF3FF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+    </linearGradient>
+    <radialGradient id="omtDot" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#FFD4BD"/>
+      <stop offset="55%" stop-color="#F2A798"/>
+      <stop offset="100%" stop-color="#E8897A"/>
+    </radialGradient>
+    <filter id="omtDotGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="3.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="omtSquircle">
+      <rect x="8" y="8" width="112" height="112" rx="28"/>
+    </clipPath>
+  </defs>
+  <!-- Liquid Glass Squircle -->
+  <g clip-path="url(#omtSquircle)">
+    <rect x="8" y="8" width="112" height="112" rx="28" fill="#F4F8FD"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#omtBlue)"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#omtMint)"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#omtMintLow)"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#omtLav)"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#omtGlassBase)"/>
+    <!-- Top specular glass reflection -->
+    <ellipse cx="42" cy="24" rx="40" ry="15" fill="#FFFFFF" fill-opacity="0.46"/>
+    <ellipse cx="92" cy="106" rx="26" ry="10" fill="#FFFFFF" fill-opacity="0.24"/>
+  </g>
+  <!-- Double Liquid Glass Rim -->
+  <rect x="9" y="9" width="110" height="110" rx="27" stroke="url(#omtRim)" stroke-width="2.6"/>
+  <rect x="13" y="13" width="102" height="102" rx="23" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="1.2"/>
+
+  <!-- Translucent Token Ring ("O") -->
+  <circle cx="64" cy="64" r="30" stroke="#4A6FA5" stroke-opacity="0.16" stroke-width="10"/>
+  <circle cx="64" cy="64" r="30" stroke="url(#omtRing)" stroke-width="8.2"/>
+  <circle cx="64" cy="64" r="30" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.6"/>
+
+  <!-- Smooth Throughput Pulse Waveform -->
+  <path d="M24 80 C34 72, 40 64, 47 68 C53 71, 56 80, 62 74 C67 69, 69 52, 74 52 C79 52, 82 69, 89 69 C95 69, 100 61, 105 55"
+        stroke="#3B5C8A" stroke-opacity="0.22" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M24 80 C34 72, 40 64, 47 68 C53 71, 56 80, 62 74 C67 69, 69 52, 74 52 C79 52, 82 69, 89 69 C95 69, 100 61, 105 55"
+        stroke="#FFFFFF" stroke-opacity="0.94" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Glowing Apricot-Coral Live Peak Node -->
+  <circle cx="74" cy="52" r="7.2" fill="url(#omtDot)" filter="url(#omtDotGlow)"/>
+  <circle cx="72" cy="50" r="2.1" fill="#FFFFFF" fill-opacity="0.78"/>
+</svg>

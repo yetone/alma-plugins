@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OhMyAlma</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="alma-bridge.js"></script>
+</head>
+<body>
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true">
+    <defs>
+      <linearGradient id="agy-brand-grad" gradientUnits="userSpaceOnUse" x1="2.4" y1="19.5" x2="21.4" y2="19.5">
+        <stop offset="0%" stop-color="#4285F4"/>
+        <stop offset="38%" stop-color="#38BDF8"/>
+        <stop offset="66%" stop-color="#FBBC04"/>
+        <stop offset="100%" stop-color="#EA4335"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <main class="app-shell" id="appShell">
+    <!-- Row 1: Compact Header -->
+    <header class="ph">
+      <span class="brand-mark" id="brandMark"></span>
+      <div class="title-wrap">
+        <b>OhMyAlma</b>
+        <span class="upd" id="upd"><i class="live-dot"></i>加载中…</span>
+      </div>
+      <span class="grow"></span>
+      <div class="ph-actions">
+        <select class="ref-sel" id="refSel" title="自动刷新间隔" aria-label="自动刷新间隔">
+          <option value="0">手动</option>
+          <option value="10">10s</option>
+          <option value="30">30s</option>
+          <option value="60" selected>1m</option>
+          <option value="300">5m</option>
+          <option value="900">15m</option>
+        </select>
+        <button type="button" class="ib" id="refBtn" title="立即刷新" aria-label="立即刷新"></button>
+        <button type="button" class="ib" id="wideBtn" title="切换宽屏模式" aria-label="切换宽屏模式"></button>
+        <button type="button" class="ib" id="gearBtn" title="设置" aria-label="设置"></button>
+      </div>
+    </header>
+
+    <div class="panel-body">
+      <!-- Row 2: 2-Tab Navigation + Overview-Only Filter & Date Range -->
+      <div class="top-controls">
+        <div class="ctrl-bar">
+          <div class="vswitch" id="viewTabs" role="tablist" aria-label="主导航">
+            <button type="button" role="tab" data-tab="overview" class="active" data-i18n="tabOverview">概览</button>
+            <button type="button" role="tab" data-tab="monitor" data-i18n="tabMonitor">实时</button>
+          </div>
+
+          <div class="ov-only-ctrl">
+            <div class="filter-wrap">
+              <button type="button" class="btn btn-filter" id="filterBtn">
+                <span data-i18n="btnFilter">筛选</span>
+                <span class="filter-badge" style="display:none">0</span>
+                <span aria-hidden="true">▾</span>
+              </button>
+              <div class="glass-popover" id="filterPopover">
+                <div class="pop-sec">
+                  <div class="pop-lbl"><span>范围与缓存</span></div>
+                  <div class="pop-toggles">
+                    <label class="check-line"><input type="checkbox" id="chkWorktreeOnly"><span>仅当前工作树</span></label>
+                    <label class="check-line"><input type="checkbox" id="chkNoCache"><span>排除缓存 Tokens</span></label>
+                  </div>
+                </div>
+                <div class="pop-sec">
+                  <label class="pop-lbl" for="selProvider">来源</label>
+                  <select class="pop-sel" id="selProvider"></select>
+                </div>
+                <div class="pop-sec">
+                  <div class="pop-lbl"><span>模型</span></div>
+                  <div class="model-search-box" id="modelSearchWrap">
+                    <span class="js-ico-search"></span>
+                    <input type="text" class="model-search-inp" id="modelSearchInp" placeholder="搜索模型…" autocomplete="off">
+                  </div>
+                  <div class="model-checks" id="modelChecks"></div>
+                </div>
+                <div class="pop-foot">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnResetFilters" data-i18n="resetBtn">重置</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="range-seg ov-only-ctrl" id="rangeSeg">
+          <button type="button" data-range="today" data-i18n="rToday">今天</button>
+          <button type="button" data-range="yesterday" data-i18n="rYesterday">昨天</button>
+          <button type="button" data-range="7d" class="active" data-i18n="r7d">7天</button>
+          <button type="button" data-range="month" data-i18n="rMonth">本月</button>
+          <button type="button" data-range="30d" data-i18n="r30d">30天</button>
+          <button type="button" data-range="custom" data-i18n="rCustom">自定义</button>
+        </div>
+
+        <div class="custom-date-bar" id="customDateBar">
+          <input type="date" class="date-inp" id="dateStart" aria-label="开始日期">
+          <span class="muted">–</span>
+          <input type="date" class="date-inp" id="dateEnd" aria-label="结束日期">
+          <button type="button" class="btn btn-primary btn-sm" id="btnApplyCustomDate" data-i18n="applyBtn">应用</button>
+        </div>
+
+        <!-- Row 3: Active Filter Chips (only visible when filters exist) -->
+        <div class="active-chips" id="activeChips"></div>
+      </div>
+
+      <!-- Global Stale / Error Status Notice -->
+      <div class="status-notice" id="statusNotice" role="status" aria-live="polite"></div>
+
+      <!-- Primary View 1: Overview -->
+      <section class="view-pane active" id="view-overview" aria-label="概览">
+        <div class="card ctx-card" id="ctxStrip" style="display:none"></div>
+        <div class="card budget-strip" id="budgetStrip"></div>
+        <div id="overviewEmptyHost"></div>
+
+        <!-- 4 KPI Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card" style="--ka:var(--c-tokens)">
+            <div class="kpi-top"><span class="kpi-lbl-wrap"><span class="kico js-ico-kpi" data-ico="tokens"></span><span data-i18n="kpiTokLbl">总 Tokens</span></span><span id="kpiTokDelta"></span></div>
+            <div class="kpi-val mono" id="kpiTokens">—</div>
+            <div class="kpi-sub mono" id="kpiInOut"></div>
+          </div>
+          <div class="kpi-card is-clickable" id="kpiCostCard" style="--ka:var(--c-cost)" title="查看费用洞察与拆解">
+            <div class="kpi-top"><span class="kpi-lbl-wrap"><span class="kico js-ico-kpi" data-ico="cost"></span><span data-i18n="kpiCostLbl">预估费用</span></span><span id="kpiCostDelta"></span></div>
+            <div class="kpi-val mono" id="kpiCost">—</div>
+            <div class="kpi-sub">
+              <span class="kpi-saved mono" id="kpiSaved"></span>
+              <span class="mono" id="kpiAvgDayCost"></span>
+              <span id="kpiUnpricedWrap"></span>
+              <button type="button" class="kpi-sub-link" id="btnOpenInsights" data-i18n="insightsEntry">费用洞察 ›</button>
+            </div>
+          </div>
+          <div class="kpi-card" style="--ka:var(--c-requests)">
+            <div class="kpi-top"><span class="kpi-lbl-wrap"><span class="kico js-ico-kpi" data-ico="requests"></span><span data-i18n="kpiReqLbl">总请求数</span></span><span id="kpiReqDelta"></span></div>
+            <div class="kpi-val mono" id="kpiRequests">—</div>
+            <div class="kpi-sub mono" id="kpiAvgTokReq"></div>
+          </div>
+          <div class="kpi-card" style="--ka:var(--c-cache)">
+            <div class="kpi-top"><span class="kpi-lbl-wrap"><span class="kico js-ico-kpi" data-ico="cache"></span><span data-i18n="kpiCacheLbl">缓存命中</span></span><span id="kpiCacheDelta"></span></div>
+            <div class="kpi-val mono" id="kpiCacheRate">—</div>
+            <div class="kpi-sub mono" id="kpiCacheSub"></div>
+          </div>
+        </div>
+
+        <!-- Token Composition Bar -->
+        <div class="card comp-card has-accent" style="--ka:var(--c-tokens)">
+          <div class="comp-hd"><span class="sec-title-wrap"><span class="sec-ico js-ico-sec" data-ico="tokens"></span><b class="sec-title" data-i18n="secComp">Token 构成</b></span><span class="mono muted" id="compTotal"></span></div>
+          <div class="comp-track" id="compTrack"></div>
+          <div class="comp-legend" id="compLegend"></div>
+        </div>
+
+        <!-- Usage Trend Stacked Chart -->
+        <div class="card has-accent" style="--ka:var(--c-requests)">
+          <div class="chd">
+            <span class="sec-title-wrap"><span class="sec-ico js-ico-sec" data-ico="trend"></span><b class="sec-title" data-i18n="secTrend">用量趋势</b></span>
+            <span class="grow"></span>
+            <div class="seg-sm" id="chartMetricTabs">
+              <button type="button" data-metric="tokens" class="active" data-i18n="mTokens">Tokens</button>
+              <button type="button" data-metric="cost" data-i18n="mCost">费用</button>
+              <button type="button" data-metric="reqs" data-i18n="mReqs">请求</button>
+              <button type="button" data-metric="speed" data-i18n="mSpeed">速度</button>
+            </div>
+            <div class="seg-sm" id="chartGroupTabs">
+              <button type="button" data-group="model" class="active" data-i18n="grpModel">模型</button>
+              <button type="button" data-group="source" data-i18n="grpSource">来源</button>
+            </div>
+          </div>
+          <div class="trend-wrap" id="trendWrap">
+            <div class="trend-svg" id="trendSvg"></div>
+            <div class="trend-tip" id="trendTip"></div>
+          </div>
+          <div class="trend-legend" id="trendLegend"></div>
+        </div>
+
+        <!-- 4-Tab Ranking -->
+        <div class="card">
+          <div class="rank-tabs" id="rankTabs">
+            <button type="button" data-rank="model" class="active" data-i18n="rkModel">模型</button>
+            <button type="button" data-rank="source" data-i18n="rkSource">来源</button>
+            <button type="button" data-rank="project" data-i18n="rkProject">项目/分支</button>
+            <button type="button" data-rank="session" data-i18n="rkSession">会话</button>
+          </div>
+          <div class="rank-list" id="rankList"></div>
+        </div>
+
+        <!-- 26-Week Activity Heatmap -->
+        <div class="card has-accent" style="--ka:var(--c-cost)">
+          <div class="chd" style="margin-bottom:6px">
+            <span class="sec-title-wrap"><span class="sec-ico js-ico-sec" data-ico="heatmap"></span><b class="sec-title" data-i18n="secHeatmap">近 26 周活跃度</b></span>
+            <span class="grow"></span>
+            <span class="heat-sum mono" id="heatSum"></span>
+          </div>
+          <div class="heatmap-scroll">
+            <div class="heatmap-inner">
+              <div class="hm-months" id="heatmapMonths"></div>
+              <div class="hm-body">
+                <div class="hm-days"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span></span></div>
+                <div class="hm-grid" id="heatmapGrid"></div>
+              </div>
+            </div>
+          </div>
+          <div class="hm-foot">
+            <span id="heatmapTip" class="grow"></span>
+            <span id="hmLess">少</span>
+            <i class="hm-leg-sq"></i><i class="hm-leg-sq l1"></i><i class="hm-leg-sq l2"></i><i class="hm-leg-sq l3"></i><i class="hm-leg-sq l4"></i>
+            <span id="hmMore">多</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Primary View 2: Live Monitor (Rate + Requests Sub-Tabs) -->
+      <section class="view-pane" id="view-monitor" aria-label="实时">
+        <div class="mon-sub-bar">
+          <div class="seg-sm" id="monSubTabs">
+            <button type="button" data-sub="rate" class="active" data-i18n="subRate">速率</button>
+            <button type="button" data-sub="requests" data-i18n="subRequests">请求明细</button>
+          </div>
+          <span class="grow"></span>
+          <div class="seg-sm font-seg" id="fontScaleTabs" title="字号调节" aria-label="字号调节">
+            <button type="button" data-fs="0.9">A-</button>
+            <button type="button" data-fs="1" class="active">A</button>
+            <button type="button" data-fs="1.1">A+</button>
+          </div>
+        </div>
+        <div id="monRatePane" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div id="monReqPane" style="display:none;flex-direction:column;gap:8px"></div>
+      </section>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-sm" id="exportCsvBtn" data-i18n="exportCsv">导出 CSV</button>
+        <span data-i18n="privacyNote">仅读取本机日志 · 不上传</span>
+      </footer>
+    </div>
+
+    <!-- Drawer 1: Settings -->
+    <div class="drawer-mask" id="settingsDrawer" aria-hidden="true">
+      <aside class="drawer-panel" role="dialog" aria-label="设置">
+        <div class="drawer-hd">
+          <h2 data-i18n="settingsTitle">设置</h2>
+          <button type="button" class="ib js-close-drawer js-ico-close" aria-label="关闭"></button>
+        </div>
+        <div class="drawer-body" id="settingsDrawerBody"></div>
+      </aside>
+    </div>
+
+    <!-- Drawer 2: Spend Insights / Breakdown -->
+    <div class="drawer-mask" id="insightsDrawer" aria-hidden="true">
+      <aside class="drawer-panel" role="dialog" aria-label="费用洞察与异常拆解">
+        <div class="drawer-hd">
+          <h2 data-i18n="insightsTitle">费用洞察与异常拆解</h2>
+          <button type="button" class="ib js-close-drawer js-ico-close" aria-label="关闭"></button>
+        </div>
+        <div class="drawer-body" id="insightsDrawerBody"></div>
+      </aside>
+    </div>
+
+    <!-- Modal Dialog -->
+    <div class="dialog-overlay" id="dialogOverlay">
+      <div class="dialog-box" role="dialog">
+        <h3 class="dialog-title" id="dialogTitle"></h3>
+        <p class="dialog-sub" id="dialogSub"></p>
+        <div id="dialogBody"></div>
+        <div class="dialog-actions" id="dialogActions"></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <script src="icons.js"></script>
+  <script src="state.js"></script>
+  <script src="charts.js"></script>
+  <script src="views.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
