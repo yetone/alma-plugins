@@ -32,12 +32,13 @@ export async function fetchUserInfo(accessToken: string, logger: Logger): Promis
         };
 
         const profile: XaiAccountProfile = {
+            sub: readString('sub'),
             email: readString('email'),
             name: readString('name') ?? readString('preferred_username'),
             picture: absolutizePicture(readString('picture')),
         };
 
-        if (!profile.email && !profile.name && !profile.picture) {
+        if (!profile.sub && !profile.email && !profile.name && !profile.picture) {
             logger.warn('xAI userinfo response carried no usable claims');
             return null;
         }

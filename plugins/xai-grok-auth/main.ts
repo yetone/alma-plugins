@@ -11,115 +11,144 @@
  */
 
 import type { PluginContext, PluginActivation } from 'alma-plugin-api';
-import { TokenStore } from './lib/token-store';
+import { TokenStore, type Account } from './lib/token-store';
 import {
     getAuthorizationUrl,
     exchangeCodeForTokens,
+    extractAccountClaims,
     OAUTH_PORT,
     OAUTH_CALLBACK_PATH,
     CORS_ORIGINS,
 } from './lib/auth';
-import { getActiveModels, setCachedModels, isCatalogCached, buildModelsFromApiResponse, type XaiModel } from './lib/models';
+import { getActiveModels, buildModelsFromApiResponse, type XaiModel } from './lib/models';
 import { fetchUserInfo, avatarUrlForEmail } from './lib/profile';
 import { quotaFromHeaders } from './lib/rate-limits';
+import type { XaiTokens } from './lib/types';
 
 const XAI_BASE_URL = 'https://api.x.ai/v1';
 const DUMMY_API_KEY = 'xai-oauth';
 
+// Fetch resolves at headers, not at the end of an SSE response. Forward with
+// backpressure; cancellation, abort and read errors must also release the slot.
+function trackBody(response: Response, release: () => void, signal?: AbortSignal | null): Response {
+    if (!response.body || signal?.aborted) {
+        release();
+        return response;
+    }
+    const reader = response.body.getReader();
+    const finish = () => {
+        signal?.removeEventListener('abort', finish);
+        release();
+    };
+    signal?.addEventListener('abort', finish, { once: true });
+    const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+            try {
+                const chunk = await reader.read();
+                if (chunk.done) {
+                    finish();
+                    controller.close();
+                } else controller.enqueue(chunk.value);
+            } catch (error) {
+                finish();
+                controller.error(error);
+            }
+        },
+        cancel(reason) {
+            finish();
+            return reader.cancel(reason);
+        },
+    }, { highWaterMark: 0 });
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
 export async function activate(context: PluginContext): Promise<PluginActivation> {
     const { logger, storage, providers, commands, ui } = context;
+    const item = ui.createStatusBarItem({ id: 'accounts', alignment: 'left', priority: 10 });
+    item.text = 'Grok';
+    item.tooltip = 'Grok 全局模式 · 右侧图钉可固定此对话的账号';
+    item.command = `${context.id}.switchAccount`;
 
-    logger.info('xAI Grok Auth plugin activating...');
+    // Activation and provider initialization never warm up OAuth or the network.
+    const store = new TokenStore(storage.secrets, (position, auto) => {
+        item.text = !position ? 'Grok' : auto ? 'Grok 自动' : `Grok 全局 #${position}`;
+    });
 
-    const tokenStore = new TokenStore(storage.secrets, logger);
-    await tokenStore.initialize();
+    const resolveProfile = async (tokens: XaiTokens) => {
+        const info = await fetchUserInfo(tokens.access_token, logger);
+        const claims = extractAccountClaims(tokens);
+        const email = info?.email ?? claims.email;
+        return {
+            sub: info?.sub,
+            email,
+            name: info?.name ?? claims.name,
+            picture: info?.picture ?? claims.picture ?? (email ? await avatarUrlForEmail(email) : null) ?? undefined,
+        };
+    };
 
-    // =========================================================================
-    // Profile (email / name / avatar) — best-effort, never throws
-    // =========================================================================
-
-    /**
-     * Resolve the account profile: OIDC userinfo first, JWT claims as
-     * fallback, Gravatar when neither carries a picture.
-     */
-    const refreshProfile = async (): Promise<void> => {
+    // SDK instances may outlive a switch. Resolve once per HTTP request, not
+    // when configuring the SDK, then pin both the retry and quota to this session.
+    const xaiFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const request = input instanceof Request ? input : undefined;
+        const headers = new Headers(init?.headers ?? request?.headers);
+        // Alma's streamTurn sets x-session-id to the originating threadId.
+        // SDK creation has no thread context. Never infer one from UI focus.
+        const session = headers.get('x-session-id')?.trim();
+        const threadId = session && !session.includes(',') ? session : undefined;
+        headers.delete('x-session-id');
+        const { account, release } = await store.acquire(threadId);
         try {
-            if (!tokenStore.hasTokens()) return;
-            const accessToken = await tokenStore.getValidAccessToken();
-
-            const profile = (await fetchUserInfo(accessToken, logger)) ?? tokenStore.getIdTokenClaims() ?? {};
-            if (!profile.picture && profile.email) {
-                const gravatar = await avatarUrlForEmail(profile.email);
-                if (gravatar) profile.picture = gravatar;
-            }
-            if (profile.email || profile.name || profile.picture) {
-                await tokenStore.setProfile(profile);
-            }
+            const response = await send(account, headers, input, init);
+            return trackBody(response, release, init?.signal ?? request?.signal);
         } catch (error) {
-            logger.warn('[xai profile] refresh failed:', error);
+            release();
+            throw error;
         }
     };
 
-    // Warm the profile cache in the background for pre-existing logins so the
-    // settings page shows the email the first time it renders.
-    if (tokenStore.hasTokens() && !tokenStore.getProfile()?.email) {
-        void refreshProfile();
-    }
+    const send = async (active: Account, headers: Headers, input: RequestInfo | URL, init?: RequestInit) => {
+        const accessToken = await store.access(active);
+        headers.delete('x-api-key');
+        headers.set('Authorization', `Bearer ${accessToken}`);
+        store.check(active);
+        let response = await globalThis.fetch(input, { ...init, headers });
+        if (response.status === 401) {
+            try {
+                const newToken = await store.access(active, accessToken);
+                store.check(active);
+                headers.set('Authorization', `Bearer ${newToken}`);
+                response = await globalThis.fetch(input, { ...init, headers });
+            } catch {
+                logger.warn('xAI refresh or retry failed; no account switch attempted');
+            }
+        }
+        captureQuota(active, response);
+        return response;
+    };
 
-    // =========================================================================
-    // Quota — captured opportunistically from api.x.ai rate-limit headers
-    // =========================================================================
-
-    const captureQuota = (response: Response): void => {
+    const captureQuota = (account: Account, response: Response): void => {
         try {
             const quota = quotaFromHeaders(response.headers, response.status);
-            if (quota) {
-                void tokenStore.setQuota(quota).catch(() => {});
-            }
+            if (quota) void store.setQuota(account, quota).catch(() => {});
         } catch {
             // Quota capture must never interfere with the request path.
         }
     };
 
-    // =========================================================================
-    // Custom Fetch Wrapper
-    // =========================================================================
-
-    /**
-     * Injects the OAuth Bearer token into every request. No URL rewriting or
-     * body transformation is needed — subscription tokens are accepted by the
-     * standard OpenAI-compatible xAI API.
-     */
-    const createXaiFetch = (): typeof globalThis.fetch => {
-        return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-            const accessToken = await tokenStore.getValidAccessToken();
-
-            const headers = new Headers(init?.headers ?? {});
-            headers.delete('x-api-key');
-            headers.set('Authorization', `Bearer ${accessToken}`);
-
-            let response = await globalThis.fetch(input, { ...init, headers });
-
-            // The server can invalidate an access token before its local
-            // expiry. On 401, force a refresh and retry the request once.
-            if (response.status === 401) {
-                const errText = await response
-                    .clone()
-                    .text()
-                    .catch(() => '');
-                logger.warn(`xAI API 401, forcing token refresh and retrying once: ${errText.slice(0, 200)}`);
-                try {
-                    const newToken = await tokenStore.forceRefreshAccessToken();
-                    headers.set('Authorization', `Bearer ${newToken}`);
-                    response = await globalThis.fetch(input, { ...init, headers });
-                } catch (refreshErr) {
-                    logger.error('Forced xAI token refresh failed:', refreshErr);
-                }
-            }
-
-            captureQuota(response);
-            return response;
-        };
+    const refreshQuota = async (account: Account): Promise<void> => {
+        try {
+            const accessToken = await store.access(account);
+            store.check(account);
+            const profile = await resolveProfile(account.record.tokens);
+            await store.setProfile(account, profile);
+            store.check(account);
+            const response = await globalThis.fetch(`${XAI_BASE_URL}/models`, {
+                headers: { Authorization: `Bearer ${accessToken}` },
+            });
+            captureQuota(account, response);
+        } catch {
+            logger.warn('xAI profile or quota refresh failed');
+        }
     };
 
     // =========================================================================
@@ -141,26 +170,20 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         },
     });
 
-    /**
-     * Fetch the live model catalog. xAI splits it across endpoints: chat
-     * models on /language-models, image generation models on
-     * /image-generation-models (hidden from /language-models even when the
-     * token can call them). The bare /models list is the last resort.
-     */
-    const fetchLiveModels = async (): Promise<XaiModel[]> => {
-        const accessToken = await tokenStore.getValidAccessToken();
+    const fetchLiveModels = async (account: Account): Promise<XaiModel[]> => {
+        const accessToken = await store.access(account);
         const headers = { Authorization: `Bearer ${accessToken}` };
-
         const fetchCatalog = async (endpoint: string): Promise<XaiModel[]> => {
             try {
+                store.check(account);
                 const response = await globalThis.fetch(`${XAI_BASE_URL}${endpoint}`, { headers });
                 if (!response.ok) {
                     logger.warn(`xAI ${endpoint} returned ${response.status}`);
                     return [];
                 }
                 return buildModelsFromApiResponse(await response.json());
-            } catch (error) {
-                logger.warn(`xAI ${endpoint} fetch failed:`, error);
+            } catch {
+                logger.warn(`xAI ${endpoint} fetch failed`);
                 return [];
             }
         };
@@ -171,83 +194,62 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         ]);
         const merged = [...chatModels, ...imageModels];
         if (merged.length > 0) return merged;
-
         return fetchCatalog('/models');
     };
 
-    // The live catalog cache (setCachedModels) lives only in memory, so every
-    // cold start fell back to the bundled FALLBACK_MODELS snapshot. Any enabled
-    // model newer than that snapshot (e.g. grok-4.5) had no catalog entry, so
-    // GET /api/models reported all-false capabilities — hiding the composer's
-    // Project/Tools/Skills row — until the user manually clicked "Fetch".
-    // Persisting the catalog and restoring it on startup (plus a background
-    // refresh) makes capabilities load automatically on every launch.
-    const MODELS_CACHE_KEY = 'xai-models-cache-v1';
-
-    // Memoized hydration guard. initialize() awaits hydration, but the plugin
-    // host does not reliably await initialize() before the first getModels()
-    // call (after a hot-reload getModels() served the stale FALLBACK snapshot
-    // until a manual Fetch, which made the core read functionCalling as false
-    // and hide the Project/Tools/Skills row). So catalog readers self-hydrate
-    // through this guard: the storage read happens at most once.
-    let hydrationPromise: Promise<void> | null = null;
-
-    /**
-     * Ensure the in-memory catalog is populated from persisted storage before a
-     * caller trusts getActiveModels(). Idempotent and concurrency-safe.
-     */
-    const ensureCatalogHydrated = (): Promise<void> => {
-        if (isCatalogCached()) return Promise.resolve();
-        if (!hydrationPromise) {
-            hydrationPromise = (async () => {
-                try {
-                    const persisted = await storage.local.get<XaiModel[]>(MODELS_CACHE_KEY);
-                    // Re-check: a live fetch may have landed while the storage
-                    // read was in flight — never clobber fresher data.
-                    if (Array.isArray(persisted) && persisted.length > 0 && !isCatalogCached()) {
-                        setCachedModels(persisted);
-                        logger.info(`Hydrated ${persisted.length} xAI models from storage`);
-                    }
-                } catch (err) {
-                    logger.warn('Failed to hydrate xAI catalog from storage:', err);
-                }
-            })();
-        }
-        return hydrationPromise;
+    // Keep the old model cache for the original account only. Local storage
+    // holds model metadata, never account profiles, active IDs or credentials.
+    const getModels = async () => {
+        const { active } = await store.snapshot();
+        const cached = active ? await storage.local.get<XaiModel[]>(active.catalogKey).catch(() => undefined) : undefined;
+        return getActiveModels(Array.isArray(cached) ? cached : undefined).map(toProviderModel);
     };
 
-    /** Persist the fetched catalog so it survives restarts. Non-blocking. */
-    const persistModelCatalog = (models: XaiModel[]): void => {
-        void storage.local.set(MODELS_CACHE_KEY, models).catch(err => logger.warn('Failed to persist xAI model catalog:', err));
-    };
-
-    /**
-     * Fetch the live catalog, update the in-memory cache and persist it.
-     * Returns the models on success, or null when unavailable (not logged in /
-     * network error / empty response) so callers can fall back to the
-     * cached-or-bundled catalog.
-     */
-    const refreshModelCatalog = async (): Promise<XaiModel[] | null> => {
-        if (!tokenStore.hasTokens()) return null;
+    // The fixed callback port allows only one login. State and PKCE verifier
+    // belong to this invocation, not a pair of shared persistent keys.
+    let signingIn = false;
+    const authenticate = async () => {
+        if (signingIn) return { success: false, error: 'A login is already in progress.' };
+        signingIn = true;
         try {
-            const models = await fetchLiveModels();
-            if (models.length === 0) {
-                logger.warn('No chat models found in xAI API response');
-                return null;
-            }
-            setCachedModels(models);
-            persistModelCatalog(models);
-            logger.info(`Fetched and cached ${models.length} models from xAI API`);
-            return models;
-        } catch (error) {
-            logger.error('Error fetching xAI models:', error);
-            return null;
+            const { url, verifier, state } = await getAuthorizationUrl();
+            const result = await ui.startOAuthFlow({
+                authUrl: url,
+                callbackPort: OAUTH_PORT,
+                callbackPath: OAUTH_CALLBACK_PATH,
+                timeout: 300000,
+                corsOrigins: CORS_ORIGINS,
+            });
+            if (!result?.code) return { success: false, error: 'Authorization cancelled or timed out' };
+            if (result.state !== state) return { success: false, error: 'OAuth state mismatch - please try again' };
+            const tokens = await exchangeCodeForTokens(result.code, verifier);
+            await store.connect(tokens, await resolveProfile(tokens));
+            ui.showNotification('已连接。点击输入框下方的 Grok 选择账号。', { type: 'success' });
+            return { success: true };
+        } catch {
+            const message = 'Could not connect this SuperGrok account. Please retry.';
+            ui.showError(message);
+            return { success: false, error: message };
+        } finally {
+            signingIn = false;
         }
     };
 
-    // =========================================================================
-    // Register Provider
-    // =========================================================================
+    const remove = async (account: Account) => {
+        await store.remove(account);
+        await storage.local.delete(account.catalogKey).catch(() => logger.warn('Could not remove xAI model cache'));
+        ui.showNotification('已移除所选 SuperGrok 账号', { type: 'info' });
+    };
+
+    const logout = async () => {
+        const { accounts, active } = await store.snapshot();
+        if (!active) return;
+        if (accounts.length > 1) {
+            ui.showWarning('有多个账号，请在提供商设置中按账号移除。');
+            return;
+        }
+        if (await ui.showConfirmDialog('确定移除唯一的 SuperGrok 账号？')) await remove(active);
+    };
 
     const providerDisposable = providers.register({
         id: 'xai-grok',
@@ -257,190 +259,136 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         authType: 'oauth',
         sdkType: 'openai-compatible',
         supportsMultiAccount: true,
-
-        async initialize() {
-            // Restore the last-fetched catalog before any getModels() call so
-            // cold starts serve real capabilities for models newer than the
-            // bundled snapshot (e.g. grok-4.5) instead of all-false defaults.
-            // getModels() also self-hydrates via the same guard, so this is a
-            // best-effort warm-up rather than the sole load path.
-            await ensureCatalogHydrated();
-
-            // Refresh in the background so capabilities load automatically on
-            // startup — no manual "Fetch" needed — and brand new backend models
-            // are picked up. Non-blocking.
-            void refreshModelCatalog();
-        },
+        authenticate,
+        logout,
+        getModels,
 
         async isAuthenticated() {
-            return tokenStore.hasTokens();
+            return !!(await store.snapshot()).active;
         },
-
-        // =====================================================================
-        // Account listing (single account, surfaced for email/avatar/quota UI)
-        // =====================================================================
 
         async getAccounts() {
-            if (!tokenStore.hasTokens()) return [];
-            const profile = tokenStore.getProfile() ?? tokenStore.getIdTokenClaims() ?? {};
-            const quota = tokenStore.getQuota();
-            return [
-                {
-                    id: tokenStore.getAccountId(),
+            const { accounts, active } = await store.snapshot();
+            return accounts.map((account, index) => {
+                const profile = account.profile;
+                const quota = account.record.quota;
+                return {
+                    id: account.id,
                     email: profile.email,
-                    label: profile.name ?? 'SuperGrok',
+                    label: `${active === account ? '✓ ' : ''}#${index + 1} ${profile.name ?? 'SuperGrok'}`,
                     avatarUrl: profile.picture,
                     isRateLimited: quota?.rateLimitReached === true,
-                    quota: quota
-                        ? {
-                              models: quota.models,
-                              lastUpdated: quota.lastUpdated,
-                          }
-                        : undefined,
-                },
-            ];
+                    quota: quota ? { models: quota.models, lastUpdated: quota.lastUpdated } : undefined,
+                };
+            });
         },
 
-        async removeAccount() {
-            await tokenStore.clearTokens();
-            ui.showNotification('xAI account removed', { type: 'info' });
+        async removeAccount(id: string) {
+            const account = (await store.snapshot()).accounts.find(a => a.id === id);
+            if (!account) throw new Error('Select an existing SuperGrok account to remove.');
+            await remove(account);
         },
 
-        async refreshQuotas() {
-            await refreshProfile();
-            // xAI has no quota endpoint; probe a cheap authenticated endpoint
-            // and harvest whatever rate-limit headers it carries. Real quota
-            // updates arrive continuously from chat traffic via captureQuota.
-            try {
-                if (!tokenStore.hasTokens()) return;
-                const accessToken = await tokenStore.getValidAccessToken();
-                const response = await globalThis.fetch(`${XAI_BASE_URL}/models`, {
-                    headers: { Authorization: `Bearer ${accessToken}` },
-                });
-                captureQuota(response);
-            } catch (error) {
-                logger.warn('[xai quota] probe failed:', error);
-            }
-        },
-
-        async authenticate() {
-            try {
-                const { url, verifier, state } = await getAuthorizationUrl();
-                await tokenStore.storePendingLogin(verifier, state);
-
-                ui.showNotification('Opening browser for xAI login...', { type: 'info' });
-
-                // The redirect_uri host:port is part of the Grok-CLI client
-                // registration — the callback server must bind exactly 56121.
-                const result = await ui.startOAuthFlow({
-                    authUrl: url,
-                    callbackPort: OAUTH_PORT,
-                    callbackPath: OAUTH_CALLBACK_PATH,
-                    timeout: 300000,
-                    corsOrigins: CORS_ORIGINS,
-                });
-
-                if (!result || !result.code) {
-                    await tokenStore.clearPendingState();
-                    return { success: false, error: 'Authorization cancelled or timed out' };
-                }
-
-                const pending = await tokenStore.getPendingLogin();
-                if (!pending) {
-                    return { success: false, error: 'No pending authorization. Please try again.' };
-                }
-                if (result.state !== pending.state) {
-                    await tokenStore.clearPendingState();
-                    return { success: false, error: 'OAuth state mismatch - please try again' };
-                }
-
-                const tokens = await exchangeCodeForTokens(result.code, pending.verifier);
-                await tokenStore.saveTokens(tokens);
-                await tokenStore.clearPendingState();
-
-                // Resolve email/avatar before announcing success so the
-                // settings page renders the account immediately.
-                await refreshProfile();
-
-                const email = tokenStore.getProfile()?.email;
-                const label = email ? ` (${email})` : '';
-                ui.showNotification(`Successfully connected to xAI${label}!`, { type: 'success' });
-                logger.info('xAI authentication successful');
-
-                return { success: true };
-            } catch (error) {
-                const message = error instanceof Error ? error.message : 'Authentication failed';
-                logger.error('xAI authentication error:', error);
-                ui.showError(`Authentication failed: ${message}`);
-                return { success: false, error: message };
-            }
-        },
-
-        async logout() {
-            await tokenStore.clearTokens();
-            ui.showNotification('Logged out from xAI', { type: 'info' });
-            logger.info('xAI logout successful');
-        },
-
-        async getModels() {
-            // Self-hydrate so the first call after a cold start / reload returns
-            // the persisted catalog (real capabilities) instead of the bundled
-            // snapshot — independent of initialize() ordering.
-            await ensureCatalogHydrated();
-            return getActiveModels().map(toProviderModel);
+        async refreshQuotas(id?: string) {
+            const { accounts } = await store.snapshot();
+            await Promise.all(accounts.filter(a => id === undefined || a.id === id).map(refreshQuota));
         },
 
         async fetchModels() {
-            logger.info('Fetching available models from xAI API...');
-            const models = await refreshModelCatalog();
-            if (!models) {
-                logger.warn('Live fetch unavailable, using cached/fallback list');
-                return this.getModels();
+            const { active } = await store.snapshot();
+            if (active) {
+                try {
+                    const models = await fetchLiveModels(active);
+                    store.check(active);
+                    if (models.length) {
+                        await storage.local.set(active.catalogKey, models).catch(() => logger.warn('Could not cache xAI models'));
+                        if ((await store.snapshot()).active === active) return getActiveModels(models).map(toProviderModel);
+                    }
+                } catch {
+                    logger.warn('Live xAI model catalog unavailable');
+                }
             }
-            // getActiveModels merges curated extras (e.g. grok-composer-2.5-fast)
-            // that the live catalogs never return.
-            return getActiveModels().map(toProviderModel);
+            return getModels();
         },
 
         async getSDKConfig() {
-            return {
-                apiKey: DUMMY_API_KEY,
-                baseURL: XAI_BASE_URL,
-                fetch: createXaiFetch(),
-            };
+            return { apiKey: DUMMY_API_KEY, baseURL: XAI_BASE_URL, fetch: xaiFetch };
         },
     });
 
-    // =========================================================================
-    // Register Commands
-    // =========================================================================
-
+    const menu = async (threadId?: string) => {
+        try {
+            const { accounts, active, auto, pin, assigned } = await store.snapshot(threadId);
+            if (!active) {
+                ui.showNotification('请先到提供商设置中连接 SuperGrok 账号。', { type: 'info' });
+                return;
+            }
+            const number = (id: string) => `#${accounts.findIndex(a => a.id === id) + 1}`;
+            const current = pin ? `固定 ${number(pin)}` : !auto ? `跟随全局 ${number(active.id)}` :
+                assigned ? `自动 ${number(assigned)}` : '首次请求时分配';
+            const action = await ui.showQuickPick([
+                ...(threadId ? [{ label: '固定此对话的账号', description: current, value: 'pin' }] : []),
+                ...(pin ? [{ label: '取消此对话固定', description: '恢复跟随全局模式', value: 'unpin' }] : []),
+                { label: `${auto ? '✓ ' : ''}自动分配`, description: '未固定的对话优先使用空闲账号，同一对话保持不变', value: 'auto' },
+                { label: `${auto ? '' : '✓ '}全局手动切换`, description: `未固定的对话共用一个账号 · 全局 ${number(active.id)}`, value: 'manual' },
+            ], { title: threadId ? `Grok · 此对话：${current}` : 'Grok · 全局模式（用输入框图钉固定此对话）' });
+            if (action === 'auto') await store.select();
+            else if (action === 'unpin' && threadId) await store.pin(threadId);
+            else if (action === 'manual' || (action === 'pin' && threadId)) {
+                const picked = await ui.showQuickPick(accounts.map((account, index) => ({
+                    label: `#${index + 1} ${account.profile.email ?? account.profile.name ?? 'SuperGrok'}`,
+                    description: account.id === pin ? '此对话固定' : account === active ? '全局账号' : undefined,
+                    value: account.id,
+                })), { title: action === 'pin' ? 'Grok · 固定此对话' : 'Grok · 全局手动切换' });
+                const account = accounts.find(a => a.id === picked);
+                if (!account) return;
+                if (action === 'manual') await store.select(account);
+                else if (threadId) await store.pin(threadId, account);
+            } else return;
+            ui.showNotification('Grok 设置已保存，新请求生效。', { type: 'success' });
+        } catch {
+            ui.showWarning('账号已变更或无法保存，请重新选择。');
+        }
+    };
+    // Only toolbar callbacks receive the clicked conversation. A normal
+    // status-bar command can also run from the palette, without a thread.
+    const button = ui.createToolbarButton({
+        id: 'routing', priority: 9, tooltip: 'Grok · 固定此对话或切换全局模式',
+        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l-1 9 3 3v1H6v-1l3-3zM12 16v6"/></svg>',
+        onClick: ({ threadId }) => menu(threadId),
+    });
+    const deleted = context.events.on('thread.deleted', ({ threadId }) => {
+        if (threadId) return store.forget(threadId).catch(() => logger.warn('Could not clear Grok conversation routing'));
+    });
+    const switchCommand = commands.register('switchAccount', {
+        title: '切换 SuperGrok 账号',
+        handler: () => menu(),
+    });
     const loginCommand = commands.register('login', async () => {
         ui.showNotification('Use the provider settings to connect to xAI (SuperGrok)', { type: 'info' });
     });
-
-    const logoutCommand = commands.register('logout', async () => {
-        await tokenStore.clearTokens();
-        ui.showNotification('Logged out from xAI', { type: 'info' });
-    });
-
+    const logoutCommand = commands.register('logout', logout);
     const statusCommand = commands.register('status', async () => {
-        if (tokenStore.hasTokens()) {
-            const email = tokenStore.getProfile()?.email;
-            ui.showNotification(`Connected to xAI${email ? ` (${email})` : ''}`, { type: 'success' });
-        } else {
-            ui.showNotification('Not connected to xAI', { type: 'warning' });
-        }
+        const { accounts, active } = await store.snapshot();
+        ui.showNotification(active ? `SuperGrok #${accounts.indexOf(active) + 1} / ${accounts.length}` : 'Not connected to xAI', {
+            type: active ? 'success' : 'warning',
+        });
     });
-
+    item.show();
     logger.info('xAI Grok Auth plugin activated');
 
     return {
-        dispose: () => {
+        async dispose() {
+            const pending = store.close();
             providerDisposable.dispose();
             loginCommand.dispose();
             logoutCommand.dispose();
             statusCommand.dispose();
+            switchCommand.dispose();
+            deleted.dispose();
+            button.dispose();
+            item.dispose();
+            await pending;
             logger.info('xAI Grok Auth plugin deactivated');
         },
     };
