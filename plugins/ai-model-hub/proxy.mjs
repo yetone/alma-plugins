@@ -308,8 +308,11 @@ const server = http.createServer(async (req, res) => {
       const wanted = Array.isArray(body.platforms) && body.platforms.length
         ? body.platforms.filter((k) => h.platforms[k]?.signedIn)
         : Object.keys(h.platforms).filter((k) => h.platforms[k].signedIn)
-      // Resolve each platform's exact model id (case-insensitive match)
+      // Use per-platform exact ids when provided (caller already normalised suffixes),
+      // otherwise fall back to case-insensitive catalog matching.
+      const modelIds = body.modelIds && typeof body.modelIds === 'object' ? body.modelIds : {}
       const pairs = (await Promise.all(wanted.map(async (k) => {
+        if (modelIds[k]) return { k, id: String(modelIds[k]) }
         try {
           const hit = (await adapters[k].models()).find((m) => String(m.id).toLowerCase() === model.toLowerCase())
           return hit ? { k, id: String(hit.id) } : null

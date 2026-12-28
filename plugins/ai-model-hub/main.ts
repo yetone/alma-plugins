@@ -432,6 +432,26 @@ export async function activate(context: any) {
   const fmtNum = (n: number) => Math.abs(n - Math.round(n)) < 0.005 ? Math.round(n).toLocaleString('en-US') : n.toFixed(2)
 
   // ---- Same-model, multi-channel speed benchmark ----
+  // Normalise model ids/display names so channels with date/region/promo suffixes
+  // (e.g. `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214`,
+  // `person-deepseek-v4-1-flash-261017` / `DeepSeek V4.1 Flash · 1214 更新 0.01x`)
+  // group under the same model for side-by-side comparison.
+  function canonicalModel(id: string, name: string): string {
+    let s = String(name || '').trim()
+    s = s.replace(/[（(][^）)]*[）)]\s*$/, '').split(/·|\||—/)[0].trim()
+    if (!/[A-Za-z]/.test(s)) s = String(id || '')
+    s = s.replace(/^[A-Za-z0-9_.-]+\//, '').replace(/^(?:person-|zai_|zaicoding_)/i, '')
+    s = s.toLowerCase().replace(/[_\s.]+/g, '-')
+    s = s.replace(/^qwen-/i, 'qwen')
+    s = s.replace(/-+/g, '-').replace(/^-|-$/g, '')
+    for (let i = 0; i < 4; i++) {
+      const prev = s
+      s = s.replace(/-(?:\d{4}|\d{6}|\d{8}|sg|paid|free)$/, '')
+      if (s === prev) break
+    }
+    return s || String(id || '').toLowerCase()
+  }
+
   const BENCH_PROMPTS = [
     { label: '长输出（推荐：测吐字速度，约 200 字）', value: 'long', prompt: '请写一段约 200 字的中文介绍，主题是秋天，不要使用列表或标题。', max_tokens: 512 },
     { label: '短回复（测首字延迟）', value: 'short', prompt: '请只回复两个字：成功', max_tokens: 64 },
@@ -445,38 +465,46 @@ export async function activate(context: any) {
     const signedIn = PLATFORMS.filter((p) => !!h?.platforms?.[p.key]?.signedIn)
     if (!signedIn.length) { ui.showNotification?.('请先登录至少一个平台', { type: 'info' }); return }
 
-    // Collect each platform's model catalog (in parallel) and group by lowercase model id
+    // Collect each platform's model catalog (in parallel) and group by canonical model name
     const catalogs = await Promise.all(signedIn.map(async (p) => {
       try { return { key: p.key, name: p.name, models: (await pGet(base(), p.key, 'models')).models || [] } }
       catch { return { key: p.key, name: p.name, models: [] } }
     }))
-    const byModel = new Map<string, Map<string, string>>() // lower -> key -> exact id
+    const byModel = new Map<string, Map<string, { id: string; name: string }>>()
     for (const c of catalogs) {
       for (const m of c.models) {
         const id = String(m?.id || '')
         if (!id) continue
-        const low = id.toLowerCase()
-        if (!byModel.has(low)) byModel.set(low, new Map())
-        byModel.get(low)!.set(c.key, id)
+        const ck = canonicalModel(id, String(m?.name || ''))
+        if (!byModel.has(ck)) byModel.set(ck, new Map())
+        const cur = byModel.get(ck)!.get(c.key)
+        // Prefer the least-suffixed / shortest exact id as this channel's representative
+        if (!cur || id.length < cur.id.length) byModel.get(ck)!.set(c.key, { id, name: String(m?.name || '') })
       }
     }
     const shared = [...byModel.entries()]
       .filter(([, chans]) => chans.size >= 2)
       .sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))
-    if (!shared.length) { ui.showNotification?.('当前已登录平台之间没有共同的模型 ID', { type: 'info' }); return }
+    if (!shared.length) { ui.showNotification?.('当前已登录平台之间没有共同的模型', { type: 'info' }); return }
 
     const modelPick = await ui.showQuickPick(
-      shared.map(([low, chans]) => ({
-        label: [...chans.values()][0],
-        description: `${chans.size} 个渠道`,
-        detail: [...chans.keys()].map((k) => P_BY_KEY[k]?.name || k).join(' · '),
-        value: low,
-      })),
-      { title: '同模型多渠道测速 · 选择模型', placeholder: '只列出已登录平台共有的模型' },
+      shared.map(([ck, chans]) => {
+        const ids = [...chans.values()].map((v) => v.id)
+        const display = ids.sort((a, b) => a.length - b.length)[0]
+        return {
+          label: display,
+          description: `${chans.size} 个渠道`,
+          detail: [...chans.keys()].map((k) => P_BY_KEY[k]?.name || k).join(' · '),
+          value: ck,
+        }
+      }),
+      { title: '同模型多渠道测速 · 选择模型', placeholder: '已合并日期/区域/促销等说明后缀，只列出共同模型' },
     )
-    const lowKey = typeof modelPick === 'string' ? modelPick : modelPick?.value
-    if (!lowKey) return
-    const chans = byModel.get(lowKey)!
+    const ck = typeof modelPick === 'string' ? modelPick : modelPick?.value
+    if (!ck) return
+    const chans = byModel.get(ck)!
+    const modelIds: Record<string, string> = {}
+    for (const [k, v] of chans) modelIds[k] = v.id
 
     const presetPick = await ui.showQuickPick(
       BENCH_PROMPTS.map((p) => ({ label: p.label, value: p.value })),
@@ -491,7 +519,7 @@ export async function activate(context: any) {
     try {
       const r = await fetch(`${base()}/benchmark`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: lowKey, prompt: preset.prompt, max_tokens: preset.max_tokens, platforms: [...chans.keys()] }),
+        body: JSON.stringify({ model: ck, modelIds, prompt: preset.prompt, max_tokens: preset.max_tokens, platforms: [...chans.keys()] }),
         signal: AbortSignal.timeout(150000),
       })
       resp = await r.json()
@@ -507,13 +535,13 @@ export async function activate(context: any) {
     const options = results.map((r: any, idx: number) => ({
       label: `${idx === 0 && r.ok ? '🏆 ' : ''}${r.name || P_BY_KEY[r.platform]?.name || r.platform} · ${r.ok ? `${r.tokensPerSec} tok/s` : '失败'}`,
       detail: r.ok
-        ? `首字 ${(r.ttfbMs / 1000).toFixed(2)}s · 总 ${(r.totalMs / 1000).toFixed(2)}s · 输出 ${r.outputTokens} tok${r.tokensEstimated ? '（估算）' : ''} · ${r.outputChars} 字`
-        : String(r.error || '未知错误').slice(0, 160),
+        ? `模型 ${r.model} · 首字 ${(r.ttfbMs / 1000).toFixed(2)}s · 总 ${(r.totalMs / 1000).toFixed(2)}s · 输出 ${r.outputTokens} tok${r.tokensEstimated ? '（估算）' : ''} · ${r.outputChars} 字`
+        : `模型 ${r.model || modelIds[r.platform] || ck} · ${String(r.error || '未知错误').slice(0, 160)}`,
       value: `detail:${idx}`,
     }))
     options.push({ label: '重新测一次…', value: 'again' })
     const picked = await ui.showQuickPick(options, {
-      title: `测速结果 · ${[...chans.values()][0]}（按 tok/s 排序）`,
+      title: `测速结果 · ${ck}（按 tok/s 排序）`,
       placeholder: '结果会消耗真实额度，数值受当时网络与上游负载影响',
     })
     const v = typeof picked === 'string' ? picked : picked?.value
