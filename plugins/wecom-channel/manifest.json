@@ -1,0 +1,32 @@
+{
+  "id": "wecom-channel",
+  "name": "企业微信智能机器人",
+  "version": "1.0.1",
+  "author": {"name":"allen9511282","url":"https://github.com/allen9511282"},
+  "description": "通过企业微信智能机器人 WebSocket 长连接收发单聊和群聊文本",
+  "main": "main.mjs",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "integration",
+  "permissions": [
+    "channels:register",
+    "notifications",
+    "network:domain:openws.work.weixin.qq.com"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "configure",
+        "title": "企业微信：配置机器人"
+      },
+      {
+        "id": "status",
+        "title": "企业微信：连接状态"
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-28T02:54:52Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,23 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "wecom-channel",
+            "name": "企业微信智能机器人",
+            "version": "1.0.1",
+            "description": "通过企业微信智能机器人 WebSocket 长连接收发单聊和群聊文本",
+            "author": {
+                "name": "allen9511282",
+                "url": "https://github.com/allen9511282"
+            },
+            "type": ["integration"],
+            "tags": ["wecom", "wechat-work", "企业微信", "channel", "bot"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/wecom-channel",
             "downloads": 0,
             "rating": 0,
             "featured": false
