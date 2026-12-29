@@ -17,6 +17,9 @@ An Alma plugin that shows **how full your context window is, what it is made of,
 - **Speed** — output tokens/s and TTFT from the bridge metrics when available.
 - **Manual compaction** — a button that calls Alma's native `POST /api/threads/:id/compact` (the plugin never rewrites context by itself).
 - **Follows Alma's theme** — consumes the host-injected `--alma-*` variables and switches its own palette with `<style id="alma-theme">` (`color-scheme` light/dark), live.
+- **Per-turn delta** — each timeline row also shows how much the input grew vs the previous round (context diff).
+- **Tips** — automatic findings: the largest single tool result, files read repeatedly, commands run repeatedly, low cache hit.
+- **Most expensive prompts** — the overview ranks user prompts by the estimated tokens of the turn that followed them.
 - **Export** — copy a plain-text health report for pasting to an AI or archiving.
 
 ## Accuracy — what is real and what is estimated
@@ -52,6 +55,7 @@ Everything is local: the plugin talks only to the Alma server on `http://127.0.0
 |---|---|---|
 | `tokenMonitor.intervalMs` | `1500` | Refresh interval in ms (min 1000) |
 | `tokenMonitor.thresholdRatio` | `0.8` | Fallback warning ratio when Alma's auto-compact setting is unavailable |
+| `tokenMonitor.apiBase` | `http://127.0.0.1:23001` | Alma local server base URL (also `ALMA_API_BASE` env) |
 
 ## Install
 
