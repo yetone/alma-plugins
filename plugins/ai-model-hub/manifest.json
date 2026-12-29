@@ -1,0 +1,117 @@
+{
+  "id": "ai-model-hub",
+  "name": "多平台 AI 模型聚合",
+  "version": "1.9.3",
+  "description": "把 WorkBuddy、WPS 灵犀、MiniMax Code、Loomy、ZCode、ModelScope 魔搭、千问办公、AutoClaw、豆包等平台的模型接进 Alma：内置登录、模型倍率标签、状态栏实时积分与一键签到领积分。",
+  "author": {
+    "name": "087xiaoqian"
+  },
+  "license": "MIT",
+  "keywords": [
+    "workbuddy",
+    "lingxi",
+    "minimax",
+    "zcode",
+    "modelscope",
+    "qwenwork",
+    "autoclaw",
+    "doubao",
+    "provider",
+    "ai"
+  ],
+  "main": "main.js",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "provider",
+  "permissions": [
+    "providers:manage",
+    "chat:read",
+    "system:openExternal",
+    "notifications"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "providers": [
+      {
+        "id": "workbuddy",
+        "name": "WorkBuddy",
+        "authType": "oauth"
+      },
+      {
+        "id": "workbuddy-global",
+        "name": "WorkBuddy 国际版",
+        "authType": "oauth"
+      },
+      {
+        "id": "lingxi",
+        "name": "WPS 灵犀",
+        "authType": "oauth"
+      },
+      {
+        "id": "minimax",
+        "name": "MiniMax",
+        "authType": "oauth"
+      },
+      {
+        "id": "minimax-global",
+        "name": "MiniMax 国际版",
+        "authType": "oauth"
+      },
+      {
+        "id": "loomy",
+        "name": "Loomy",
+        "authType": "oauth"
+      },
+      {
+        "id": "zcode",
+        "name": "ZCode（智谱）",
+        "authType": "oauth"
+      },
+      {
+        "id": "zcode-intl",
+        "name": "ZCode 国际版",
+        "authType": "oauth"
+      },
+      {
+        "id": "modelscope",
+        "name": "ModelScope (魔搭)",
+        "authType": "oauth"
+      },
+      {
+        "id": "modelscope-intl",
+        "name": "ModelScope 国际版",
+        "authType": "oauth"
+      },
+      {
+        "id": "qwenwork",
+        "name": "千问办公",
+        "authType": "oauth"
+      },
+      {
+        "id": "qwenwork-intl",
+        "name": "千问办公 (国际版)",
+        "authType": "oauth"
+      },
+      {
+        "id": "autoclaw",
+        "name": "AutoClaw (智谱)",
+        "authType": "oauth"
+      },
+      {
+        "id": "autoclaw-intl",
+        "name": "AutoClaw 国际版",
+        "authType": "oauth"
+      },
+      {
+        "id": "doubao",
+        "name": "豆包",
+        "authType": "oauth"
+      }
+    ]
+  },
+  "homepage": "https://github.com/087xiaoqian/alma-workbuddy-provider",
+  "repository": "https://github.com/087xiaoqian/alma-workbuddy-provider"
+}
