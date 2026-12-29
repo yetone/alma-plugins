@@ -17,6 +17,8 @@ interface ToolStats {
     successes: number;
     failures: number;
     totalTime: number;
+    timedCalls?: number;
+    legacyTotalTime?: number;
     lastCall?: number;
     lastError?: string;
 }
@@ -30,7 +32,18 @@ interface ExecutionRecord {
     threadId: string;
 }
 
+interface ToolPart {
+    type?: string;
+    toolName?: string;
+    title?: string;
+    toolCallId?: string;
+    state?: string;
+    preliminary?: boolean;
+    executionDurationMs?: number;
+}
+
 interface ThreadStats {
+    lastToolMessageId?: string;
     toolStats: Record<string, ToolStats>;
     recentExecutions: ExecutionRecord[];
 }
@@ -51,6 +64,22 @@ const MAX_RECENT = 20;
 const MAX_THREADS = 200;
 const MAX_ERROR_CHARS = 300;
 
+const validDuration = (ms: unknown): ms is number =>
+    typeof ms === 'number' && Number.isFinite(ms) && ms >= 0;
+
+const recordDuration = (stats: ToolStats, ms: number | undefined): void => {
+    if (!validDuration(ms)) return;
+    if (stats.timedCalls === undefined) {
+        // Older counters mixed timed events and untimed history. Keep the
+        // original sum separate since its sample count cannot be recovered.
+        stats.legacyTotalTime = stats.totalTime;
+        stats.totalTime = 0;
+        stats.timedCalls = 0;
+    }
+    stats.totalTime += ms;
+    stats.timedCalls++;
+};
+
 const clip = (text: string | undefined): string | undefined =>
     text && text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS)}…` : text;
 
@@ -63,7 +92,6 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     let threadStatsMap: Record<string, ThreadStats> = {};
     let loadedHistoricalThreads: Set<string> = new Set(); // Track threads with historical data loaded
     let currentThreadId: string | null = null;
-    let initialized = false;
 
     // Load stats from storage
     const loadFromStorage = async (): Promise<void> => {
@@ -187,58 +215,74 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 successes: 0,
                 failures: 0,
                 totalTime: 0,
+                timedCalls: 0,
             };
         }
         return threadStats.toolStats[tool];
     };
 
-    // Extract tool calls from message content
-    // Tool parts can have different formats:
-    // 1. type: "tool-{toolName}" (e.g., "tool-web_search", "tool-Write")
-    // 2. type: "tool-call" with title field containing command info
-    const extractToolCallsFromMessage = (content: unknown): string[] => {
-        const tools: string[] = [];
-
-        if (!content || typeof content !== 'object') return tools;
-
-        const msg = content as {
-            parts?: Array<{
-                type?: string;
-                toolName?: string;
-                title?: string;
-                toolCallId?: string;
-            }>;
-        };
-        if (!msg.parts || !Array.isArray(msg.parts)) return tools;
-
-        for (const part of msg.parts) {
-            if (!part.type) continue;
-
-            // Format 1: type is "tool-{toolName}" (e.g., "tool-web_search")
-            if (part.type.startsWith('tool-') && part.type !== 'tool-call') {
-                const toolName = part.toolName || part.type.slice(5); // 5 = length of "tool-"
-                if (toolName) {
-                    tools.push(toolName);
-                }
-            }
-            // Format 2: type is "tool-call" - extract from title or mark as generic tool call
-            else if (part.type === 'tool-call') {
-                // Title usually contains the command like "`cat README.md`"
-                // We'll count it as a "shell" or "execute" tool
-                if (part.title) {
-                    // Extract tool type from title if it looks like a command
-                    tools.push('execute');
-                } else {
-                    tools.push('tool-call');
-                }
-            }
-            // Format 3: type is "dynamic-tool" with toolName property
-            else if (part.type === 'dynamic-tool' && part.toolName) {
-                tools.push(part.toolName);
-            }
+    // Live hooks carry the storage message ID but no tool call ID. Match
+    // their multiplicity per tool within that reply, never across turns.
+    const liveCalls = new WeakMap<ThreadStats, Map<string, Map<string, number>>>();
+    const noteLiveCall = (thread: ThreadStats, messageId: string, tool: string) => {
+        let messages = liveCalls.get(thread);
+        if (!messages) {
+            messages = new Map();
+            liveCalls.set(thread, messages);
         }
+        let counts = messages.get(messageId);
+        if (!counts) {
+            counts = new Map();
+            messages.set(messageId, counts);
+            // Some turns never emit didReceive (e.g. missing usage).
+            if (messages.size > MAX_RECENT) messages.delete(messages.keys().next().value!);
+        }
+        counts.set(tool, (counts.get(tool) ?? 0) + 1);
+    };
 
-        return tools;
+    // ACP-internal tools can arrive only as parts of the final UIMessage.
+    // History uses the same shape, including older parts without a state.
+    const countMessage = (threadId: string, content: unknown, historical: boolean): number => {
+        const msg = content as { id?: string; parts?: ToolPart[] } | undefined;
+        if (!Array.isArray(msg?.parts)) return 0;
+        const thread = threadStatsMap[threadId];
+        if (msg.id && thread?.lastToolMessageId === msg.id) return 0;
+        const messages = thread && liveCalls.get(thread);
+        const storageId = `${threadId}--${msg.id}`;
+        const live = msg.id ? messages?.get(storageId) ?? messages?.get(msg.id) : undefined;
+        const seen = new Set<string>();
+        let added = 0;
+        for (const part of msg.parts) {
+            const { type, state, toolCallId } = part;
+            if (!type || (type !== 'dynamic-tool' && !type.startsWith('tool-'))) continue;
+            if (part.preliminary || (state !== 'output-available' && state !== 'output-error'
+                && !(historical && !state))) continue;
+            let tool = part.toolName;
+            if (!tool && type === 'tool-call') tool = part.title ? 'execute' : 'tool-call';
+            if (!tool && type.startsWith('tool-')) tool = type.slice(5);
+            if (!tool || (toolCallId && seen.has(toolCallId))) continue;
+            if (toolCallId) seen.add(toolCallId);
+            const remaining = live?.get(tool) ?? 0;
+            if (live && remaining > 0) {
+                live.set(tool, remaining - 1);
+                continue;
+            }
+            const stats = getToolStats(threadId, tool);
+            stats.calls++;
+            recordDuration(stats, part.executionDurationMs);
+            if (state === 'output-error') stats.failures++;
+            else stats.successes++;
+            if (!historical) stats.lastCall = Date.now();
+            added++;
+        }
+        // A new thread may not have existed during the startup scan.
+        if (!historical && (added || live)) loadedHistoricalThreads.add(threadId);
+        if (msg.id && (added || live)) {
+            getThreadStats(threadId).lastToolMessageId = msg.id;
+            messages?.delete(storageId);
+            messages?.delete(msg.id);
+        }
+        return added;
     };
 
     // Load historical data from messages
@@ -246,6 +290,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         try {
             logger.info('Loading historical tool data from messages...');
 
+            const alreadyLoaded = new Set(loadedHistoricalThreads);
             const threads = await chat.listThreads();
             logger.info(`Found ${threads.length} threads`);
 
@@ -254,26 +299,24 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
             for (const thread of threads) {
                 // Skip if we already loaded historical data for this thread (unless forcing reload)
-                if (!forceReload && loadedHistoricalThreads.has(thread.id)) {
+                if (!forceReload && alreadyLoaded.has(thread.id)) {
                     continue;
                 }
 
                 const messages = await chat.getMessages(thread.id);
                 let threadToolCalls = 0;
+                // A reply can arrive while getMessages is in flight. Preserve
+                // its ID while replaying earlier messages in this snapshot.
+                const received = threadStatsMap[thread.id]?.lastToolMessageId;
 
                 for (const message of messages) {
                     if (message.role !== 'assistant') continue;
+                    if (received && (message.content as { id?: string })?.id === received) continue;
 
-                    const toolNames = extractToolCallsFromMessage(message.content);
-
-                    for (const toolName of toolNames) {
-                        const stats = getToolStats(thread.id, toolName);
-                        stats.calls++;
-                        stats.successes++; // Assume historical calls were successful
-                        totalToolCalls++;
-                        threadToolCalls++;
-                    }
+                    threadToolCalls += countMessage(thread.id, message.content, true);
                 }
+                totalToolCalls += threadToolCalls;
+                if (received) getThreadStats(thread.id).lastToolMessageId = received;
 
                 // Mark this thread as having historical data loaded
                 loadedHistoricalThreads.add(thread.id);
@@ -311,22 +354,26 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     const getTotals = () => {
         const threadStats = getCurrentThreadStats();
         if (!threadStats) {
-            return { totalCalls: 0, totalSuccesses: 0, totalFailures: 0, totalTime: 0 };
+            return { totalCalls: 0, totalSuccesses: 0, totalFailures: 0, totalTime: 0, timedCalls: 0 };
         }
 
         let totalCalls = 0;
         let totalSuccesses = 0;
         let totalFailures = 0;
         let totalTime = 0;
+        let timedCalls = 0;
 
         for (const stats of Object.values(threadStats.toolStats)) {
             totalCalls += stats.calls;
             totalSuccesses += stats.successes;
             totalFailures += stats.failures;
-            totalTime += stats.totalTime;
+            if (stats.timedCalls) {
+                totalTime += stats.totalTime;
+                timedCalls += stats.timedCalls;
+            }
         }
 
-        return { totalCalls, totalSuccesses, totalFailures, totalTime };
+        return { totalCalls, totalSuccesses, totalFailures, totalTime, timedCalls };
     };
 
     // Update status bar
@@ -357,11 +404,10 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                     .slice(0, 5);
 
                 for (const [tool, stats] of sortedTools) {
-                    const avgTime = stats.calls > 0 ? stats.totalTime / stats.calls : 0;
                     const successRate = stats.calls > 0
                         ? ((stats.successes / stats.calls) * 100).toFixed(0)
                         : '0';
-                    lines.push(`${tool}: ${stats.calls} calls, ${successRate}% success, ${avgTime.toFixed(0)}ms avg`);
+                    lines.push(`${tool}: ${stats.calls} calls, ${successRate}% success, ${formatAverage(stats)} avg`);
                 }
 
                 if (Object.keys(threadStats.toolStats).length > 5) {
@@ -376,17 +422,35 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
 
     // Format duration
+    const formatAverage = ({ totalTime, timedCalls }: Pick<ToolStats, 'totalTime' | 'timedCalls'>): string =>
+        timedCalls ? formatDuration(totalTime / timedCalls) : 'N/A';
+
     const formatDuration = (ms: number): string => {
+        if (!validDuration(ms)) return 'N/A';
         if (ms < 1000) return `${ms.toFixed(0)}ms`;
         if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
         return `${(ms / 60000).toFixed(1)}m`;
     };
+
+    // Restore persisted counters before accepting live events.
+    await loadFromStorage();
 
     // Track thread activation
     const threadActivatedDisposable = events.on('thread.activated', (input) => {
         currentThreadId = input.threadId;
         logger.debug(`Switched to thread: ${input.threadId}`);
         updateStatusBar();
+    });
+
+    const receivedDisposable = events.on('chat.message.didReceive', (input) => {
+        // Older plugin API declarations omit the host's UIMessage.
+        const { message } = input as typeof input & { message?: { role?: string } };
+        if (message?.role !== 'assistant') return;
+        const { threadId } = input;
+        if (!countMessage(threadId, message, false)) return;
+        if (!currentThreadId) currentThreadId = threadId;
+        if (currentThreadId === threadId) updateStatusBar();
+        debouncedSave();
     });
 
     // Track tool execution start
@@ -413,10 +477,11 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const threadId = input.context.threadId;
         const stats = getToolStats(threadId, input.tool);
         const threadStats = getThreadStats(threadId);
+        noteLiveCall(threadStats, input.context.messageId, input.tool);
 
         stats.calls++;
         stats.successes++;
-        stats.totalTime += input.duration;
+        recordDuration(stats, input.duration);
         stats.lastCall = Date.now();
 
         // Record execution
@@ -452,10 +517,11 @@ export async function activate(context: PluginContext): Promise<PluginActivation
         const threadId = input.context.threadId;
         const stats = getToolStats(threadId, input.tool);
         const threadStats = getThreadStats(threadId);
+        noteLiveCall(threadStats, input.context.messageId, input.tool);
 
         stats.calls++;
         stats.failures++;
-        stats.totalTime += input.duration;
+        recordDuration(stats, input.duration);
         stats.lastCall = Date.now();
         stats.lastError = clip(input.error.message);
 
@@ -499,14 +565,13 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     // Command: Show detailed statistics
     const showStatsDisposable = commands.register('toolMonitor.showStats', async () => {
         const threadStats = getCurrentThreadStats();
-        const { totalCalls, totalSuccesses, totalFailures, totalTime } = getTotals();
+        const { totalCalls, totalSuccesses, totalFailures, totalTime, timedCalls } = getTotals();
 
         if (totalCalls === 0) {
             ui.showNotification('No tools have been executed in this thread yet.', { type: 'info' });
             return;
         }
 
-        const avgTime = totalCalls > 0 ? totalTime / totalCalls : 0;
         const successRate = totalCalls > 0
             ? ((totalSuccesses / totalCalls) * 100).toFixed(1)
             : '0.0';
@@ -517,8 +582,9 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             `Total Executions: ${totalCalls}`,
             `Successful: ${totalSuccesses} (${successRate}%)`,
             `Failed: ${totalFailures}`,
-            `Total Time: ${formatDuration(totalTime)}`,
-            `Average Time: ${formatDuration(avgTime)}`,
+            `Timed Executions: ${timedCalls}/${totalCalls}`,
+            `Total Time: ${timedCalls ? formatDuration(totalTime) : 'N/A'}`,
+            `Average Time: ${formatAverage({ totalTime, timedCalls })}`,
             '',
             '─── Per-Tool Breakdown ───',
             '',
@@ -529,13 +595,12 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 .sort((a, b) => b[1].calls - a[1].calls);
 
             for (const [tool, stats] of sortedTools) {
-                const toolAvgTime = stats.calls > 0 ? stats.totalTime / stats.calls : 0;
                 const toolSuccessRate = stats.calls > 0
                     ? ((stats.successes / stats.calls) * 100).toFixed(0)
                     : '0';
 
                 lines.push(`${tool}:`);
-                lines.push(`  Calls: ${stats.calls} | Success: ${toolSuccessRate}% | Avg: ${formatDuration(toolAvgTime)}`);
+                lines.push(`  Calls: ${stats.calls} | Success: ${toolSuccessRate}% | Avg: ${formatAverage(stats)}`);
 
                 if (stats.lastError) {
                     lines.push(`  Last error: ${stats.lastError.slice(0, 50)}${stats.lastError.length > 50 ? '...' : ''}`);
@@ -655,9 +720,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
     // Initialize: load from storage, then load historical data for new threads
     const initialize = async () => {
-        await loadFromStorage();
         await loadHistoricalData();
-        initialized = true;
         updateStatusBar();
         logger.info('Tool Monitor initialized');
     };
@@ -679,6 +742,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             }
 
             threadActivatedDisposable.dispose();
+            receivedDisposable.dispose();
             willExecuteDisposable.dispose();
             didExecuteDisposable.dispose();
             onErrorDisposable.dispose();
