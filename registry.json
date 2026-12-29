@@ -154,6 +154,24 @@
             "downloads": 0,
             "rating": 0,
             "featured": false
+        },
+        {
+            "id": "openviking-memory",
+            "name": "OpenViking Memory",
+            "version": "0.1.0",
+            "description": "Cross-machine shared memory for Alma, powered by OpenViking REST API (auto-recall, auto-capture, and memory tools).",
+            "author": {
+                "name": "solarhell",
+                "url": "https://github.com/solarhell"
+            },
+            "homepage": "https://github.com/volcengine/OpenViking",
+            "type": ["tool", "transform"],
+            "tags": ["memory", "openviking", "context", "recall", "cross-machine"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/openviking-memory",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
         }
     ]
 }
