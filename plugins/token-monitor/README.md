@@ -13,6 +13,7 @@ An Alma plugin that shows **how full your context window is, what it is made of,
 - **Measured vs estimated** — when no provider usage has been reported for the current turn yet, the number is marked `· 估算` and never raises a danger alert.
 - **Per-round cache timeline** — every reported round is one full-width bar: dark = cached input, light = uncached input; rounds from before the last compaction are dimmed and tagged `pre`.
 - **Composition breakdown** — user / assistant / reasoning / tool-call arguments / tool results / summary / images, by character-based estimate (see *Accuracy* below).
+- **Cost columns** — estimated cost (Alma's model pricing) per provider, per model and per day, on top of the total and 7-day cost.
 - **Cross-session overview** — usage & cache rate by provider/model/day, context composition across all threads, tool consumption leaderboard (calls / args / results), heaviest threads.
 - **Speed** — output tokens/s and TTFT from the bridge metrics when available.
 - **Manual compaction** — a button that calls Alma's native `POST /api/threads/:id/compact` (the plugin never rewrites context by itself).
