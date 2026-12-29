@@ -157,7 +157,7 @@ async function openInBrowser(ui, url) {
   try {
     const p = process.platform;
     if (p === "win32") {
-      const c2 = spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
+      const c2 = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore", windowsHide: true });
       c2.on("error", () => {});
       c2.unref();
       return true;
@@ -564,6 +564,7 @@ async function activate(context) {
   }
   const menuCache = {};
   const unitOf = (k) => k === "lingxi" ? "智点" : k === "zcode" || k === "zcode-intl" ? "token" : "积分";
+  const isAuthErr = (msg) => /401|revoked|登录已过期|登录失效|尚未登录|rejected by the upstream gateway|re-login/i.test(msg);
   async function fetchPlatStatus(k, force = false) {
     let balStr = "读取失败";
     let claimable = false;
@@ -576,6 +577,10 @@ async function activate(context) {
       const c = cRes.value;
       if (typeof c?.total === "number")
         balStr = `${fmtNum(c.total)} ${c.unit || unitOf(k)}`;
+    } else {
+      const msg = String(cRes.reason?.message || cRes.reason || "");
+      if (isAuthErr(msg))
+        balStr = "登录已失效";
     }
     if (ckRes.status === "fulfilled") {
       const ck = ckRes.value;
@@ -608,11 +613,11 @@ async function activate(context) {
     rows.sort((a, b) => Number(b.claimable) - Number(a.claimable));
     const options = [];
     for (const r of rows) {
-      const stateText = r.claimable ? "✦ 今日可领 · 点击领取" : r.checkKnown ? r.claimable ? "" : "今日已领" : "点击刷新余额";
+      const stateText = r.balStr === "登录已失效" ? "点我重新登录" : r.claimable ? "✦ 今日可领 · 点击领取" : r.checkKnown ? r.claimable ? "" : "今日已领" : "点击刷新余额";
       options.push({
-        label: r.plat.name,
+        label: r.balStr === "登录已失效" ? `${r.plat.name}（需重新登录）` : r.plat.name,
         detail: `${r.balStr}  ·  ${stateText}`,
-        value: `plat:${r.plat.key}`
+        value: r.balStr === "登录已失效" ? `relogin:${r.plat.key}` : `plat:${r.plat.key}`
       });
     }
     options.push({ label: "\uD83D\uDCCA 同模型多渠道测速对比…", value: "benchmark" });
@@ -668,9 +673,20 @@ async function activate(context) {
       await refreshStatus(true);
       return openMainMenu();
     }
+    if (val.startsWith("relogin:")) {
+      const k = val.slice(8);
+      await runPlatformLogin(k);
+      delete menuCache[k];
+      await refreshStatus(true);
+      return openMainMenu();
+    }
     const signedOutKeys = PLATFORMS.filter((p) => !signedInKeys.includes(p.key)).map((p) => p.key);
     if (val === "sub-login") {
-      const s2 = await ui.showQuickPick(signedOutKeys.map((k2) => ({ label: P_BY_KEY[k2].name, detail: "点击开始登录", value: k2 })), { title: "选择要登录的平台" });
+      const s2 = await ui.showQuickPick(PLATFORMS.map((p) => ({
+        label: p.name,
+        detail: !signedInKeys.includes(p.key) ? "未登录 · 点击登录" : menuCache[p.key]?.balStr === "登录已失效" ? "登录已失效 · 点击重新登录" : "已登录 · 点击可重新登录（切换账号）",
+        value: p.key
+      })), { title: "选择要登录 / 重新登录的平台" });
       const k = typeof s2 === "string" ? s2 : s2?.value;
       if (k)
         await runPlatformLogin(k);

@@ -144,7 +144,8 @@ async function openInBrowser(ui: any, url: string): Promise<boolean> {
   try {
     const p = process.platform
     if (p === 'win32') {
-      const c = spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true })
+      // Avoid `cmd /c start`: URLs containing `&` get split into separate commands.
+      const c = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore', windowsHide: true })
       c.on('error', () => {})
       c.unref()
       return true
@@ -554,6 +555,8 @@ export async function activate(context: any) {
 
   const unitOf = (k: string) => k === 'lingxi' ? '智点' : (k === 'zcode' || k === 'zcode-intl') ? 'token' : '积分'
 
+  const isAuthErr = (msg: string) => /401|revoked|登录已过期|登录失效|尚未登录|rejected by the upstream gateway|re-login/i.test(msg)
+
   async function fetchPlatStatus(k: string, force = false): Promise<PlatCache> {
     let balStr = '读取失败'
     let claimable = false
@@ -565,6 +568,9 @@ export async function activate(context: any) {
     if (cRes.status === 'fulfilled') {
       const c = cRes.value
       if (typeof c?.total === 'number') balStr = `${fmtNum(c.total)} ${c.unit || unitOf(k)}`
+    } else {
+      const msg = String(cRes.reason?.message || cRes.reason || '')
+      if (isAuthErr(msg)) balStr = '登录已失效'
     }
     if (ckRes.status === 'fulfilled') {
       const ck = ckRes.value
@@ -598,13 +604,15 @@ export async function activate(context: any) {
 
     const options: any[] = []
     for (const r of rows) {
-      const stateText = r.claimable
+      const stateText = r.balStr === '登录已失效'
+        ? '点我重新登录'
+        : r.claimable
         ? '✦ 今日可领 · 点击领取'
         : r.checkKnown ? (r.claimable ? '' : '今日已领') : '点击刷新余额'
       options.push({
-        label: r.plat.name,
+        label: r.balStr === '登录已失效' ? `${r.plat.name}（需重新登录）` : r.plat.name,
         detail: `${r.balStr}  ·  ${stateText}`,
-        value: `plat:${r.plat.key}`,
+        value: r.balStr === '登录已失效' ? `relogin:${r.plat.key}` : `plat:${r.plat.key}`,
       })
     }
 
@@ -653,11 +661,23 @@ export async function activate(context: any) {
       return openMainMenu()
     }
 
+    if (val.startsWith('relogin:')) {
+      const k = val.slice(8)
+      await runPlatformLogin(k)
+      delete menuCache[k]
+      await refreshStatus(true)
+      return openMainMenu()
+    }
+
     const signedOutKeys = PLATFORMS.filter((p) => !signedInKeys.includes(p.key)).map((p) => p.key)
     if (val === 'sub-login') {
       const s2 = await ui.showQuickPick(
-        signedOutKeys.map((k) => ({ label: P_BY_KEY[k].name, detail: '点击开始登录', value: k })),
-        { title: '选择要登录的平台' },
+        PLATFORMS.map((p) => ({
+          label: p.name,
+          detail: !signedInKeys.includes(p.key) ? '未登录 · 点击登录' : (menuCache[p.key]?.balStr === '登录已失效' ? '登录已失效 · 点击重新登录' : '已登录 · 点击可重新登录（切换账号）'),
+          value: p.key,
+        })),
+        { title: '选择要登录 / 重新登录的平台' },
       )
       const k = typeof s2 === 'string' ? s2 : s2?.value
       if (k) await runPlatformLogin(k)

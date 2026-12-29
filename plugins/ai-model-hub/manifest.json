@@ -1,7 +1,7 @@
 {
   "id": "ai-model-hub",
   "name": "多平台 AI 模型聚合",
-  "version": "1.9.1",
+  "version": "1.9.3",
   "description": "把 WorkBuddy、WPS 灵犀、MiniMax Code、Loomy、ZCode、ModelScope 魔搭、千问办公、AutoClaw、豆包等平台的模型接进 Alma：内置登录、模型倍率标签、状态栏实时积分与一键签到领积分。",
   "author": {
     "name": "087xiaoqian"
