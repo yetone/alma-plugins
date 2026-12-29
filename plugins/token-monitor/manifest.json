@@ -1,7 +1,7 @@
 {
   "id": "token-monitor",
   "name": "Context Meter · 上下文仪表",
-  "version": "2.2.0",
+  "version": "2.2.2",
   "description": "Context-usage meter for Alma: live window occupancy, per-round cache-hit bars, output speed & TTFT, estimated composition breakdown, cross-session usage overview and one-click native compaction. 跟随 Alma 深浅色主题。",
   "author": {
     "name": "xww25",
@@ -33,6 +33,10 @@
         "tokenMonitor.thresholdRatio": {
           "type": "number", "default": 0.8,
           "description": "状态栏告警阈值比例（未读取到设置时的兜底值）"
+        },
+        "tokenMonitor.apiBase": {
+          "type": "string", "default": "http://127.0.0.1:23001",
+          "description": "Alma 本地服务地址（端口不同时改这里；也可用环境变量 ALMA_API_BASE 覆盖）"
         }
       }
     }
