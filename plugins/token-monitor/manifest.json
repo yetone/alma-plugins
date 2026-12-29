@@ -1,7 +1,7 @@
 {
   "id": "token-monitor",
   "name": "Context Meter · 上下文仪表",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "Context-usage meter for Alma: live window occupancy, per-round cache-hit bars, output speed & TTFT, estimated composition breakdown, cross-session usage overview and one-click native compaction. 跟随 Alma 深浅色主题。",
   "author": {
     "name": "xww25",
