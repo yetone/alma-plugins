@@ -4,7 +4,9 @@
 // 视觉对齐 Alma 宿主原生设计系统：只消费宿主注入的 var(--alma-background/--card/--border/--primary/--chart-1~5/--radius/--font-sans) 主题变量，
 // 自动跟随宿主 <style id="alma-theme"> 与 data-theme/.dark 的实时切换（含自定义主题皮肤），无硬编码底色覆盖。
 
-const API = "http://127.0.0.1:23001";
+const DEFAULT_API = "http://127.0.0.1:23001";
+// 服务地址可由设置 tokenMonitor.apiBase 或环境变量 ALMA_API_BASE 覆盖（默认 Alma 的 23001）
+let API = (typeof process !== "undefined" && process.env && process.env.ALMA_API_BASE) || DEFAULT_API;
 const BRIDGE_METRICS_URL = "http://127.0.0.1:23789/bridge/metrics";
 
 // 分类颜色：宿主只注入 --alma-* 中性色（background/foreground/card/muted/border/primary/accent/destructive），
@@ -86,6 +88,9 @@ let lastSnapshot = null;
 let collecting = false;
 // 单会话 messages 缓存（见 collect 里的 msgCacheHit）；线程更新/收到消息/执行工具/压缩后清空
 let msgCache = { key: "", rows: null };
+let threadsCache = { at: 0, list: null };
+let settingsCache = { at: 0, data: null };
+let usageCache = { key: "", data: null };
 let pendingTimer = null;
 let bridgeCache = { at: 0, data: null };
 
@@ -214,6 +219,45 @@ function quantile(sorted, q) {
   return sorted[idx];
 }
 
+function baseNameOf(p) {
+  const s = String(p || "");
+  const a = s.lastIndexOf("\\");
+  const b = s.lastIndexOf("/");
+  return s.slice(Math.max(a, b) + 1);
+}
+
+// 优化建议（对标 context-lens 的 Findings / token-dashboard 的 Tips）：
+// 从当前活跃行里找「哪条工具结果最大、哪个文件或命令被反复调用、缓存是否偏低」。
+function buildTips(activeRows, cumCacheHit) {
+  const tips = [];
+  let maxRes = { name: "", chars: 0, est: 0 };
+  const reads = {};
+  const cmds = {};
+  for (const r of activeRows) {
+    for (const p of r.parts) {
+      const t = String(p?.type || "");
+      if (!(t.startsWith("tool") || t === "dynamic-tool")) continue;
+      const name = p?.toolName || (t.startsWith("tool-") ? t.slice(5) : "tool");
+      const out = partText(p?.output ?? p?.result ?? p?.content);
+      if (out.length > maxRes.chars) maxRes = { name, chars: out.length, est: Math.round(estTokens(out)) };
+      const inp = p?.input ?? p?.args ?? p?.arguments;
+      if (inp && typeof inp === "object") {
+        if (name === "Read") { const fp = String(inp.file_path || inp.path || ""); if (fp) reads[fp] = (reads[fp] || 0) + 1; }
+        if (name === "Bash") { const c = String(inp.command || ""); if (c) cmds[c] = (cmds[c] || 0) + 1; }
+      }
+    }
+  }
+  if (maxRes.chars >= 8000) {
+    tips.push({ level: "warn", text: "最大单条工具结果 " + maxRes.name + "：" + fmtNum(maxRes.chars) + " 字符（≈" + fmtNum(maxRes.est) + " tokens），可考虑裁剪或分页读取" });
+  }
+  const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 2);
+  for (const [fp, n] of top(reads)) if (n >= 3) tips.push({ level: "hint", text: "同一文件读了 " + n + " 次：" + baseNameOf(fp) });
+  for (const [c, n] of top(cmds)) if (n >= 4) tips.push({ level: "hint", text: "同一条命令跑了 " + n + " 次：" + String(c).replace(/\s+/g, " ").slice(0, 42) });
+  if (cumCacheHit !== null && cumCacheHit < 60) tips.push({ level: "warn", text: "近 20 轮缓存命中仅 " + cumCacheHit.toFixed(0) + "%，前缀不稳定，很多 input 在付全价" });
+  if (!tips.length) tips.push({ level: "ok", text: "没发现明显浪费：无超大工具结果、无重复读文件/重复命令" });
+  return tips;
+}
+
 async function getBridgeMetrics() {
   const now = Date.now();
   if (bridgeCache.data && now - bridgeCache.at < 2000) return bridgeCache.data;
@@ -310,6 +354,7 @@ async function getGlobalComposition(force = false) {
   const tools = {};
   const perThread = [];
   const ratios = [];
+  const promptSegs = [];
   let scanned = 0, failed = 0, estThreads = 0, measuredThreads = 0, realTotal = 0;
   // 并发 12 路抓取（node 实测：并发 6 → 3.5s，并发 12 → 0.62s，24 无增益；原串行 6.4–6.9s）
   const scanOne = async (t) => {
@@ -341,6 +386,22 @@ async function getGlobalComposition(force = false) {
         if (estimated) estThreads++; else measuredThreads++;
         perThread.push({ id: t.id, title: t.title || "未命名", model: t.model || "", tokens: Math.round(total), pct: Math.round(pct * 10) / 10, estimated, estTokens: Math.round(sumEstThis), chars: Object.values(c.chars).reduce((a, b) => a + b, 0) });
       }
+      // 最贵的提问（对标 token-dashboard 的 Prompts 页）：按「一条 user 消息 + 其后到下一个 user 之前的全部内容」分段估算
+      let segTokens = 0, segText = "";
+      const flushSeg = () => {
+        if (segText && segTokens > 0) promptSegs.push({ threadId: t.id, title: t.title || "未命名", text: segText, tokens: Math.round(segTokens) });
+        segTokens = 0; segText = "";
+      };
+      for (const r of active) {
+        if (r.role === "user") {
+          flushSeg();
+          const txt = r.parts.map((p) => partText(p?.text)).join(" ").replace(/\s+/g, " ").trim().slice(0, 80);
+          segText = txt;
+        }
+        const cc = compositionOf([r]);
+        segTokens += Object.values(cc.est).reduce((a, b) => a + b, 0);
+      }
+      flushSeg();
       for (const r of calibrationOf(rows)) ratios.push(r);
       scanned++;
     } catch (e) { failed++; }
@@ -371,8 +432,10 @@ async function getGlobalComposition(force = false) {
     p50: Math.round(quantile(sorted, 0.5) * 100) / 100,
     p90: Math.round(quantile(sorted, 0.9) * 100) / 100
   } : null;
+  promptSegs.sort((a, b) => b.tokens - a.tokens);
+  const topPrompts = promptSegs.slice(0, 8).map((x) => ({ threadId: x.threadId, title: x.title, text: x.text, tokens: x.tokens }));
   const data = {
-    scannedAt: Date.now(), threads: scanned, failed,
+    scannedAt: Date.now(), threads: scanned, failed, topPrompts,
     realTotal: Math.round(realTotal), estTotal: Math.round(estTotal),
     measuredThreads, estThreads,
     cats: catList, tools: toolList, topThreads: perThread.slice(0, 10), threadsDetail: perThread, calibration: calib
@@ -401,11 +464,18 @@ async function collect(forceThreadId) {
     try { active = await ctx?.chat?.getActiveThread?.(); } catch {}
     const targetId = forceThreadId || pinnedThreadId || active?.id || "";
 
+    // threads 列表 92KB / settings 9KB：空闲时不必每 1.5s 重拉一遍（事件会立即清 threadsCache）
+    const nowTs = Date.now();
+    const threadsFresh = !threadsCache.list || nowTs - threadsCache.at > 3000;
+    const settingsFresh = !settingsCache.data || nowTs - settingsCache.at > 30000;
     const [threadsRaw, settingsRaw] = await Promise.all([
-      apiJson("/api/threads?limit=40"),
-      apiJson("/api/settings")
+      threadsFresh ? apiJson("/api/threads?limit=40") : Promise.resolve(null),
+      settingsFresh ? apiJson("/api/settings") : Promise.resolve(null)
     ]);
-    const threadList = (Array.isArray(threadsRaw) ? threadsRaw : Array.isArray(threadsRaw?.threads) ? threadsRaw.threads : [])
+    if (threadsFresh && threadsRaw) threadsCache = { at: nowTs, list: threadsRaw };
+    if (settingsFresh && settingsRaw) settingsCache = { at: nowTs, data: settingsRaw };
+    const tRaw = threadsRaw || threadsCache.list;
+    const threadList = (Array.isArray(tRaw) ? tRaw : Array.isArray(tRaw?.threads) ? tRaw.threads : [])
       .filter((t) => t && t.id && !t.metadata?.isolated);
     let tid = targetId;
     if (!tid && threadList.length) {
@@ -413,7 +483,7 @@ async function collect(forceThreadId) {
       tid = (busyOne || threadList[0]).id;
     }
 
-    const autoCompact = settingsRaw?.chat?.autoCompact || {};
+    const autoCompact = (settingsRaw || settingsCache.data || {})?.chat?.autoCompact || {};
     const acThreshold = Number.isFinite(Number(autoCompact.threshold)) ? Number(autoCompact.threshold) : 80;
 
     if (!tid) {
@@ -431,12 +501,16 @@ async function collect(forceThreadId) {
     const msgKey = tid + "|" + (threadMeta.updatedAt || threadMeta.updated_at || "") + "|" + (generating ? "g" : "i");
     const msgCacheHit = !generating && msgCache.key === msgKey && !!msgCache.rows;
 
+    // context-usage 每次要服务端现算（实测 ~0.3s）；消息没变（msgCacheHit）且模型没变 → 数字不会变，直接复用
+    const usageKey = msgKey + "|" + model;
+    const usageCached = msgCacheHit && usageCache.key === usageKey && !!usageCache.data;
     const [usage, msgsRaw, runStatus, settingsBridge] = await Promise.all([
-      model ? apiJson("/api/threads/" + encodeURIComponent(tid) + "/context-usage?model=" + enc, {}, 3500) : Promise.resolve(null),
+      usageCached ? Promise.resolve(usageCache.data) : (model ? apiJson("/api/threads/" + encodeURIComponent(tid) + "/context-usage?model=" + enc, {}, 3500) : Promise.resolve(null)),
       msgCacheHit ? Promise.resolve(null) : apiJson("/api/threads/" + encodeURIComponent(tid) + "/messages?limit=80", {}, 4000),
       apiJson("/api/threads/" + encodeURIComponent(tid) + "/run-status", {}, 1500),
       getBridgeMetrics()
     ]);
+    if (!usageCached && usage) usageCache = { key: usageKey, data: usage };
 
     const rows = msgCacheHit ? msgCache.rows : unwrapRows(msgsRaw);
     if (!msgCacheHit) msgCache = { key: msgKey, rows };
@@ -529,6 +603,8 @@ async function collect(forceThreadId) {
         hitPct: Math.round(cached * 1000 / input) / 10
       };
     });
+    // 逐轮增量（context diff）：这一轮输入比上一轮多了多少
+    for (let i = 0; i < timeline.length; i++) timeline[i].delta = i > 0 ? timeline[i].input - timeline[i - 1].input : null;
 
     // 3. bridge 上游真实速度补充（攒流导致 Alma 本地 streamingDurationMs 失真时用）
     const bChan = bridgeChannelFor(model);
@@ -549,6 +625,7 @@ async function collect(forceThreadId) {
       }
       if (events.length >= 5) break;
     }
+    const tips = buildTips(activeRows, cumCacheHit);
 
     const busy = !!(runStatus?.busy || runStatus?.state === "running" || threadMeta.is_generating || threadMeta.isGenerating);
     const remainTokens = Math.max(0, contextWindow - totalTokens - outputReserve);
@@ -593,7 +670,8 @@ async function collect(forceThreadId) {
       "组成拆解：" + categories.map((c) => c.label + " " + fmtNum(c.tokens) + "（占窗口 " + c.pctWindow.toFixed(1) + "%）").join("、"),
       "思考占比：" + (reasoningRatio === null ? "—" : reasoningRatio.toFixed(1) + "%（" + fmtNum(lastReasoning) + " tokens）"),
       "预估可续：" + (turnsLeft === null ? "—" : "约 " + turnsLeft + " 轮"),
-      "健康诊断：" + diag.map((d) => d.text).join("；")
+      "健康诊断：" + diag.map((d) => d.text).join("；"),
+      "优化建议：" + tips.map((d) => d.text).join("；")
     ];
 
     return {
@@ -608,7 +686,7 @@ async function collect(forceThreadId) {
       autoCompactKeep: Number(autoCompact.keepRecentMessages) || 4,
       lastCacheHit, cumCacheHit, tps, peakTps, ttftMs, bridge,
       lastReasoning, reasoningRatio, cacheDrop, diag, turnsLeft,
-      categories, timeline, tools, events,
+      categories, timeline, tools, events, tips,
       // 跨会话总览（/api/usage/stats），异步取，失败不影响本会话部分
       global: await getGlobalInsight().catch(() => null),
       reportMd: reportLines.join("\n"),
@@ -684,6 +762,7 @@ async function runManualCompact() {
       : ("压缩未执行：" + (j.error || ("HTTP " + r.status)));
     if (panel) panel.postMessage({ type: "compactState", state: "done", text: msg });
     msgCache = { key: "", rows: null };
+    threadsCache.at = 0;
     await refreshNow();
     return { ok: r.ok, message: msg };
   } catch (e) {
@@ -742,6 +821,8 @@ function buildStatusBar() {
 export async function activate(context) {
   ctx = context;
   const cfg = context.config || {};
+  const cfgApi = String(cfg["tokenMonitor.apiBase"] || "").trim().replace(/\/+$/, "");
+  if (cfgApi) API = cfgApi;
   const intervalMs = Math.max(1000, Number(cfg["tokenMonitor.intervalMs"] || cfg.intervalMs || 1500));
 
   buildStatusBar();
@@ -772,9 +853,10 @@ export async function activate(context) {
   });
 
   try {
-    context.events?.on?.("thread.activated", () => { msgCache = { key: "", rows: null }; scheduleRefresh(150); });
-    context.events?.on?.("chat.message.didReceive", () => { msgCache = { key: "", rows: null }; scheduleRefresh(500); });
-    context.events?.on?.("tool.didExecute", () => { msgCache = { key: "", rows: null }; scheduleRefresh(500); });
+    const dropCaches = () => { msgCache = { key: "", rows: null }; threadsCache.at = 0; };
+    context.events?.on?.("thread.activated", () => { dropCaches(); scheduleRefresh(150); });
+    context.events?.on?.("chat.message.didReceive", () => { dropCaches(); scheduleRefresh(500); });
+    context.events?.on?.("tool.didExecute", () => { dropCaches(); scheduleRefresh(500); });
   } catch {}
 
   const timer = setInterval(refreshNow, intervalMs);
@@ -873,7 +955,7 @@ h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--alma-foreground,
 .muted { color: var(--alma-muted-foreground, #64748b); }
 
 .two-col { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; align-items: start; }
-.tl-head, .tl-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+.tl-head, .tl-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 48px 52px; gap: 10px; align-items: center; }
 .tl-head > *, .tl-row > *, .card, .hero-grid > *, .two-col > * { min-width: 0; }
 .tl-legend-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-head { font-size: 11px; color: var(--alma-muted-foreground, #64748b); padding-bottom: 4px; margin-bottom: 2px; border-bottom: 1px solid var(--alma-border, #e2e8f0); }
@@ -968,14 +1050,15 @@ pre { margin: 10px 0 2px; white-space: pre-wrap; word-break: break-word; font-fa
 <div class="two-col">
   <section class="card" aria-label="逐轮缓存命中">
     <div class="section-head"><h2>逐轮缓存命中</h2><span class="hint" id="tlHint">缓存读取 ÷ 输入</span></div>
-    <div class="tl-head"><span>时间</span><span class="tl-legend-text">输入构成（深色=命中缓存，浅底=未缓存）</span><span class="num">命中率</span></div>
-    <div id="timeline"><div class="tl-row"><span class="muted">—</span><div class="track"></div><span class="num muted">—</span></div></div>
+    <div class="tl-head"><span>时间</span><span class="tl-legend-text">输入构成（深色=命中缓存，浅底=未缓存）</span><span class="num">命中率</span><span class="num">增量</span></div>
+    <div id="timeline"><div class="tl-row"><span class="muted">—</span><div class="track"></div><span class="num muted">—</span><span class="num muted">—</span></div></div>
   </section>
 
   <section class="card" aria-label="工具与上下文事件">
     <div class="section-head"><h2>工具调用排行</h2><span class="hint" id="toolCountHint">—</span></div>
     <div id="tools"><div class="tool-row"><span class="muted">暂无工具调用</span><span class="num muted">0</span></div></div>
     <div class="event-list" id="events"></div>
+    <div class="event-list" id="tips"></div>
   </section>
 </div>
 
@@ -1157,7 +1240,7 @@ pre { margin: 10px 0 2px; white-space: pre-wrap; word-break: break-word; font-fa
         var cwPct = it.input > 0 ? Math.max(0, Math.min(100, it.cached / it.input * 100)) : 0;
         var winPct = it.input > 0 ? Math.min(100, it.input / (s.contextWindow || 128000) * 100) : 0;
         var dim = it.pre ? " opacity:0.45" : "";
-        tHtml += '<div class="tl-row" title="' + (it.pre ? "压缩前那一轮（当时上下文更小）· " : "") + '输入 ' + it.input + " tokens（占窗口 " + winPct.toFixed(1) + "%）· 缓存命中 " + it.cached + " · 未命中 " + (it.input - it.cached) + " · 输出 " + it.output + '"><span class="num muted" style="' + dim + '">' + esc(it.time || "—") + '</span><div class="track" style="width:100%;height:10px"><div class="fill-cache" style="width:' + cwPct.toFixed(1) + '%;' + dim + '"></div></div><span class="num" style="' + dim + '">' + it.hitPct.toFixed(0) + "%" + (it.pre ? "·前" : "") + "</span></div>";
+        tHtml += '<div class="tl-row" title="' + (it.pre ? "压缩前那一轮（当时上下文更小）· " : "") + '输入 ' + it.input + " tokens（占窗口 " + winPct.toFixed(1) + "%）· 缓存命中 " + it.cached + " · 未命中 " + (it.input - it.cached) + " · 输出 " + it.output + '"><span class="num muted" style="' + dim + '">' + esc(it.time || "—") + '</span><div class="track" style="width:100%;height:10px"><div class="fill-cache" style="width:' + cwPct.toFixed(1) + '%;' + dim + '"></div></div><span class="num" style="' + dim + '">' + it.hitPct.toFixed(0) + "%" + (it.pre ? "·前" : "") + '</span><span class="num muted" style="' + dim + '">' + (it.delta == null ? "—" : (it.delta >= 0 ? "+" : "−") + fmtNum(Math.abs(it.delta))) + "</span></div>";
       }
       $("timeline").innerHTML = tHtml;
       $("tlHint").textContent = "共 " + tl.length + " 次上报 · 深色=命中缓存 / 浅底=未缓存" + (tl.some(function(x){ return x.pre; }) ? " · 变暗=压缩前" : "");
@@ -1182,6 +1265,12 @@ pre { margin: 10px 0 2px; white-space: pre-wrap; word-break: break-word; font-fa
       ehtml += '<div class="event-item"><span class="tag">' + esc(evs[q].tag) + '</span><span class="event-text" title="' + esc(evs[q].text) + '">' + esc(evs[q].text) + "</span></div>";
     }
     $("events").innerHTML = ehtml;
+    var tips = s.tips || [];
+    var tipHtml = "";
+    for (var ti2 = 0; ti2 < tips.length; ti2++) {
+      tipHtml += '<div class="event-item"><span class="tag">' + (tips[ti2].level === "warn" ? "注意" : (tips[ti2].level === "ok" ? "OK" : "提示")) + '</span><span class="event-text" title="' + esc(tips[ti2].text) + '">' + esc(tips[ti2].text) + "</span></div>";
+    }
+    $("tips").innerHTML = tipHtml;
     $("reportPre").textContent = s.reportMd || "";
     // ===== 跨会话总览渲染 =====
     renderGlobal(s.global);
@@ -1268,6 +1357,13 @@ pre { margin: 10px 0 2px; white-space: pre-wrap; word-break: break-word; font-fa
       for (var si = 0; si < gc.topThreads.length; si++) {
         var st = gc.topThreads[si];
         ch += '<div class="legend-row"><span></span><span title="' + esc(st.id) + '">' + esc(String(st.title).slice(0, 26)) + '</span><span class="num">' + (st.estimated ? "≈" : "") + st.pct.toFixed(1) + '%</span><span class="num">' + fmtNum(st.tokens) + "</span></div>";
+      }
+    }
+    if (gc.topPrompts && gc.topPrompts.length) {
+      ch += '<div class="legend-head" style="margin-top:10px"><span></span><span>最贵的提问（估算，含其后的回答与工具调用）</span><span class="num">会话</span><span class="num">tokens</span></div>';
+      for (var pi = 0; pi < gc.topPrompts.length; pi++) {
+        var pp = gc.topPrompts[pi];
+        ch += '<div class="legend-row"><span></span><span title="' + esc(pp.text) + '">' + esc(String(pp.text || "").slice(0, 40)) + '</span><span class="num muted" title="' + esc(pp.title) + '">' + esc(String(pp.title).slice(0, 10)) + '</span><span class="num">' + fmtNum(pp.tokens) + "</span></div>";
       }
     }
     cbox.innerHTML = ch;
