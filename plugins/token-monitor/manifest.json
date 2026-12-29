@@ -1,0 +1,40 @@
+{
+  "id": "token-monitor",
+  "name": "Context Meter · 上下文仪表",
+  "version": "2.2.0",
+  "description": "Context-usage meter for Alma: live window occupancy, per-round cache-hit bars, output speed & TTFT, estimated composition breakdown, cross-session usage overview and one-click native compaction. 跟随 Alma 深浅色主题。",
+  "author": {
+    "name": "xww25",
+    "url": "https://github.com/xww25"
+  },
+  "homepage": "https://github.com/xww25/alma-token-monitor",
+  "repository": "https://github.com/xww25/alma-token-monitor",
+  "license": "MIT",
+  "keywords": ["context", "tokens", "cache", "status-bar", "usage", "monitor", "compaction"],
+  "main": "main.ts",
+  "engines": { "alma": ">=0.1.0" },
+  "type": ["ui", "integration"],
+  "permissions": ["ui:webview", "notifications", "chat:read"],
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "commands": [
+      { "id": "token-monitor.openPanel", "title": "上下文仪表: 打开上下文面板", "category": "上下文仪表" },
+      { "id": "token-monitor.contextReport", "title": "上下文仪表: 查看上下文报告", "category": "上下文仪表" },
+      { "id": "token-monitor.contextOverview", "title": "上下文仪表: 全 Alma 跨会话用量总览", "category": "上下文仪表" },
+      { "id": "token-monitor.compactContext", "title": "上下文仪表: 立即手动压缩当前会话（Alma 原生）", "category": "上下文仪表" }
+    ],
+    "configuration": {
+      "title": "上下文仪表",
+      "properties": {
+        "tokenMonitor.intervalMs": {
+          "type": "number", "default": 1500,
+          "description": "状态栏与面板数据刷新间隔（毫秒），最小 1000"
+        },
+        "tokenMonitor.thresholdRatio": {
+          "type": "number", "default": 0.8,
+          "description": "状态栏告警阈值比例（未读取到设置时的兜底值）"
+        }
+      }
+    }
+  }
+}
