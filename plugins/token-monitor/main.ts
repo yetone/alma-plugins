@@ -943,6 +943,7 @@ h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--alma-foreground,
 .chart-wrap svg { width: 100%; height: auto; display: block; overflow: visible; }
 
 .legend-head, .legend-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 56px; gap: 10px; align-items: center; }
+.legend-head.crow, .legend-row.crow { grid-template-columns: 10px minmax(0, 1fr) auto auto auto; gap: 8px; }
 .legend-head > *, .legend-row > * { min-width: 0; }
 .legend-head { font-size: 11px; color: var(--alma-muted-foreground, #64748b); padding-bottom: 4px; border-bottom: 1px solid var(--alma-border, #e2e8f0); }
 .legend-row { min-height: 26px; font-size: 12px; border-bottom: 1px solid var(--alma-border, #e2e8f0); }
@@ -1299,30 +1300,30 @@ pre { margin: 10px 0 2px; white-space: pre-wrap; word-break: break-word; font-fa
 
     // 渠道排行
     var pv = g.byProvider || [];
-    var ph = '<div class="legend-head"><span></span><span>渠道（按 token）</span><span class="num">命中率</span><span class="num">tokens</span></div>';
+    var ph = '<div class="legend-head crow"><span></span><span>渠道</span><span class="num">命中率</span><span class="num">tokens</span><span class="num">成本</span></div>';
     for (var j = 0; j < Math.min(pv.length, 8); j++) {
       var p = pv[j];
       var rate = Number(p.inputTokens) > 0 ? (Number(p.cachedTokens) || 0) * 100 / Number(p.inputTokens) : 0;
-      ph += '<div class="legend-row"><span></span><span title="' + esc(p.providerName || p.providerId) + '">' + esc(String(p.providerName || p.providerId).slice(0, 28)) + '</span><span class="num" style="color:' + (rate < 60 ? "var(--alma-destructive, #dc2626)" : "inherit") + '">' + rate.toFixed(0) + '%</span><span class="num">' + fmtNum(p.totalTokens) + "</span></div>";
+      ph += '<div class="legend-row crow"><span></span><span title="' + esc(p.providerName || p.providerId) + '">' + esc(String(p.providerName || p.providerId).slice(0, 28)) + '</span><span class="num" style="color:' + (rate < 60 ? "var(--alma-destructive, #dc2626)" : "inherit") + '">' + rate.toFixed(0) + '%</span><span class="num">' + fmtNum(p.totalTokens) + '</span><span class="num">$' + (Number(p.cost) || 0).toFixed(2) + "</span></div>";
     }
     $("globalProviders").innerHTML = ph;
 
     // 模型排行
     var mv = g.byModel || [];
-    var mh = '<div class="legend-head"><span></span><span>模型（按 token）</span><span class="num">输出</span><span class="num">tokens</span></div>';
+    var mh = '<div class="legend-head crow"><span></span><span>模型</span><span class="num">输出</span><span class="num">tokens</span><span class="num">成本</span></div>';
     for (var k = 0; k < Math.min(mv.length, 8); k++) {
       var mm = mv[k];
-      mh += '<div class="legend-row"><span></span><span title="' + esc(mm.modelId) + '">' + esc(String(mm.modelId).slice(0, 30)) + '</span><span class="num">' + fmtNum(mm.outputTokens) + '</span><span class="num">' + fmtNum(mm.totalTokens) + "</span></div>";
+      mh += '<div class="legend-row crow"><span></span><span title="' + esc(mm.modelId) + '">' + esc(String(mm.modelId).slice(0, 30)) + '</span><span class="num">' + fmtNum(mm.outputTokens) + '</span><span class="num">' + fmtNum(mm.totalTokens) + '</span><span class="num">$' + (Number(mm.cost) || 0).toFixed(2) + "</span></div>";
     }
     $("globalModels").innerHTML = mh;
 
     // 近 7 天按日
     var days = (g.byDate || []).slice(-7);
-    var dh = '<div class="legend-head"><span></span><span>按日</span><span class="num">命中</span><span class="num">tokens</span></div>';
+    var dh = '<div class="legend-head crow"><span></span><span>按日</span><span class="num">命中</span><span class="num">tokens</span><span class="num">成本</span></div>';
     for (var x2 = 0; x2 < days.length; x2++) {
       var dd = days[x2];
       var dr = Number(dd.inputTokens) > 0 ? (Number(dd.cachedTokens) || 0) * 100 / Number(dd.inputTokens) : 0;
-      dh += '<div class="legend-row"><span></span><span>' + esc(String(dd.date).slice(5)) + '</span><span class="num">' + dr.toFixed(0) + '%</span><span class="num">' + fmtNum(dd.totalTokens) + "</span></div>";
+      dh += '<div class="legend-row crow"><span></span><span>' + esc(String(dd.date).slice(5)) + '</span><span class="num">' + dr.toFixed(0) + '%</span><span class="num">' + fmtNum(dd.totalTokens) + '</span><span class="num">$' + (Number(dd.cost) || 0).toFixed(2) + "</span></div>";
     }
     $("globalDays").innerHTML = dh;
 
@@ -1404,7 +1405,7 @@ pre { margin: 10px 0 2px; white-space: pre-wrap; word-break: break-word; font-fa
       lines.push("- 近 7 天：" + JSON.stringify(g.d7));
       lines.push("- 全局诊断：" + (g.gdiag || []).map(function(d){ return "[" + d.level + "] " + d.text; }).join("；"));
       lines.push("- 渠道 Top：" + (g.byProvider || []).slice(0, 6).map(function(p){ var r = Number(p.inputTokens) > 0 ? (Number(p.cachedTokens) || 0) * 100 / Number(p.inputTokens) : 0; return (p.providerName || p.providerId) + "(" + r.toFixed(0) + "%, " + fmtNum(p.totalTokens) + ")"; }).join("；"));
-      lines.push("- 模型 Top：" + (g.byModel || []).slice(0, 6).map(function(m){ return m.modelId + "(" + fmtNum(m.totalTokens) + ")"; }).join("；"));
+      lines.push("- 模型 Top：" + (g.byModel || []).slice(0, 6).map(function(m){ return m.modelId + "(" + fmtNum(m.totalTokens) + " $" + (Number(m.cost) || 0).toFixed(2) + ")"; }).join("；"));
     } else {
       lines.push("- （未取到 /api/usage/stats 数据）");
     }
