@@ -18,7 +18,10 @@ async function host(t, history = {}, data = {}) {
     const noop = () => {};
     const plugin = await activate({
         logger: { info: noop, debug: noop, error: noop },
-        ui: { createStatusBarItem: () => status, showConfirmDialog: async () => true, showNotification: noop },
+        ui: {
+            createStatusBarItem: () => status, showConfirmDialog: async () => true,
+            showQuickPick: async () => 'view', showNotification: text => { status.report = text; },
+        },
         settings: { get: (_, fallback) => fallback, onDidChange: () => ({ dispose: noop }) },
         storage: { local: {
             get: async key => structuredClone(data[key]),
@@ -91,10 +94,58 @@ test('host events and message-only calls share a turn without double counting', 
     h.handlers.get('tool.didExecute')({ context, tool: 'read', duration: 10 });
     h.handlers.get('tool.onError')({ context, tool: 'write', duration: 5, error: Error('test') });
     assert.equal(h.status.text, 'Tools: 2 (1 failed)');
-    h.receive(reply('m', [call('read', '1'), call('write', '2', 'output-error'), call('read', '3')]));
+    h.receive(reply('m', [
+        { ...call('read', '1'), executionDurationMs: 99 },
+        { ...call('write', '2', 'output-error'), executionDurationMs: 99 },
+        { ...call('read', '3'), executionDurationMs: 30 },
+    ]));
     assert.equal(h.status.text, 'Tools: 3 (1 failed)');
+    assert.match(h.status.tooltip, /read: .*20ms avg/);
+    await h.handlers.get('toolMonitor.showStats')();
+    assert.match(h.status.report, /Total Time: 45ms\nAverage Time: 15ms/);
     h.receive(reply('next', [call('read', '1')]));
     assert.equal(h.status.text, 'Tools: 4 (1 failed)');
+});
+
+test('only valid samples contribute to averages, including zero and failed calls', async t => {
+    const msg = reply('m', [
+        { ...call('read', '1'), executionDurationMs: 120 },
+        { ...call('read', '2', 'output-error'), executionDurationMs: 40 },
+        call('read', '3'),
+        { ...call('write', '4'), executionDurationMs: 0 },
+        { ...call('other', '5'), executionDurationMs: -1 },
+        { ...call('other', '6'), executionDurationMs: Infinity },
+    ]);
+    const history = { a: [] };
+    const data = {};
+    const h = await host(t, history, data);
+    history.a.push(msg);
+    h.receive(msg);
+    const check = async current => {
+        assert.equal(current.status.text, 'Tools: 6 (1 failed)');
+        assert.match(current.status.tooltip, /read: .*80ms avg/);
+        assert.match(current.status.tooltip, /write: .* 0ms avg/);
+        assert.match(current.status.tooltip, /other: .*N\/A avg/);
+        await current.handlers.get('toolMonitor.showStats')();
+        assert.match(current.status.report, /Total Time: 160ms\nAverage Time: 53ms/);
+        assert.match(current.status.report, /Avg: N\/A/);
+    };
+    await check(h);
+    await h.handlers.get('toolMonitor.reloadHistorical')();
+    await check(h);
+    await check(await host(t, history, data));
+});
+
+test('legacy totals without sample counts do not bias new measurements', async t => {
+    const read = { calls: 4, successes: 4, failures: 0, totalTime: 300 };
+    const a = { toolStats: { read }, recentExecutions: [] };
+    const h = await host(t, {}, { toolMonitorStats: {
+        version: 2, threadStats: { a }, loadedHistoricalThreads: ['a'],
+    } });
+    await h.handlers.get('toolMonitor.showStats')();
+    assert.match(h.status.report, /Total Time: N\/A\nAverage Time: N\/A/);
+    h.receive(reply('m', [{ ...call('read', 'new'), executionDurationMs: 50 }]));
+    assert.match(h.status.tooltip, /read: 5 calls, .*50ms avg/);
 });
 
 test('ignore incomplete and repeated parts, keep dynamic tool errors scoped to their thread', async t => {

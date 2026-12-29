@@ -17,6 +17,8 @@ interface ToolStats {
     successes: number;
     failures: number;
     totalTime: number;
+    timedCalls?: number;
+    legacyTotalTime?: number;
     lastCall?: number;
     lastError?: string;
 }
@@ -37,6 +39,7 @@ interface ToolPart {
     toolCallId?: string;
     state?: string;
     preliminary?: boolean;
+    executionDurationMs?: number;
 }
 
 interface ThreadStats {
@@ -60,6 +63,22 @@ const MAX_RECENT = 20;
 // tool call (Discord: 顺子).
 const MAX_THREADS = 200;
 const MAX_ERROR_CHARS = 300;
+
+const validDuration = (ms: unknown): ms is number =>
+    typeof ms === 'number' && Number.isFinite(ms) && ms >= 0;
+
+const recordDuration = (stats: ToolStats, ms: number | undefined): void => {
+    if (!validDuration(ms)) return;
+    if (stats.timedCalls === undefined) {
+        // Older counters mixed timed events and untimed history. Keep the
+        // original sum separate since its sample count cannot be recovered.
+        stats.legacyTotalTime = stats.totalTime;
+        stats.totalTime = 0;
+        stats.timedCalls = 0;
+    }
+    stats.totalTime += ms;
+    stats.timedCalls++;
+};
 
 const clip = (text: string | undefined): string | undefined =>
     text && text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS)}…` : text;
@@ -196,6 +215,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 successes: 0,
                 failures: 0,
                 totalTime: 0,
+                timedCalls: 0,
             };
         }
         return threadStats.toolStats[tool];
@@ -249,6 +269,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             }
             const stats = getToolStats(threadId, tool);
             stats.calls++;
+            recordDuration(stats, part.executionDurationMs);
             if (state === 'output-error') stats.failures++;
             else stats.successes++;
             if (!historical) stats.lastCall = Date.now();
@@ -333,22 +354,26 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     const getTotals = () => {
         const threadStats = getCurrentThreadStats();
         if (!threadStats) {
-            return { totalCalls: 0, totalSuccesses: 0, totalFailures: 0, totalTime: 0 };
+            return { totalCalls: 0, totalSuccesses: 0, totalFailures: 0, totalTime: 0, timedCalls: 0 };
         }
 
         let totalCalls = 0;
         let totalSuccesses = 0;
         let totalFailures = 0;
         let totalTime = 0;
+        let timedCalls = 0;
 
         for (const stats of Object.values(threadStats.toolStats)) {
             totalCalls += stats.calls;
             totalSuccesses += stats.successes;
             totalFailures += stats.failures;
-            totalTime += stats.totalTime;
+            if (stats.timedCalls) {
+                totalTime += stats.totalTime;
+                timedCalls += stats.timedCalls;
+            }
         }
 
-        return { totalCalls, totalSuccesses, totalFailures, totalTime };
+        return { totalCalls, totalSuccesses, totalFailures, totalTime, timedCalls };
     };
 
     // Update status bar
@@ -379,11 +404,10 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                     .slice(0, 5);
 
                 for (const [tool, stats] of sortedTools) {
-                    const avgTime = stats.calls > 0 ? stats.totalTime / stats.calls : 0;
                     const successRate = stats.calls > 0
                         ? ((stats.successes / stats.calls) * 100).toFixed(0)
                         : '0';
-                    lines.push(`${tool}: ${stats.calls} calls, ${successRate}% success, ${avgTime.toFixed(0)}ms avg`);
+                    lines.push(`${tool}: ${stats.calls} calls, ${successRate}% success, ${formatAverage(stats)} avg`);
                 }
 
                 if (Object.keys(threadStats.toolStats).length > 5) {
@@ -398,7 +422,11 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     };
 
     // Format duration
+    const formatAverage = ({ totalTime, timedCalls }: Pick<ToolStats, 'totalTime' | 'timedCalls'>): string =>
+        timedCalls ? formatDuration(totalTime / timedCalls) : 'N/A';
+
     const formatDuration = (ms: number): string => {
+        if (!validDuration(ms)) return 'N/A';
         if (ms < 1000) return `${ms.toFixed(0)}ms`;
         if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
         return `${(ms / 60000).toFixed(1)}m`;
@@ -453,7 +481,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
         stats.calls++;
         stats.successes++;
-        stats.totalTime += input.duration;
+        recordDuration(stats, input.duration);
         stats.lastCall = Date.now();
 
         // Record execution
@@ -493,7 +521,7 @@ export async function activate(context: PluginContext): Promise<PluginActivation
 
         stats.calls++;
         stats.failures++;
-        stats.totalTime += input.duration;
+        recordDuration(stats, input.duration);
         stats.lastCall = Date.now();
         stats.lastError = clip(input.error.message);
 
@@ -537,14 +565,13 @@ export async function activate(context: PluginContext): Promise<PluginActivation
     // Command: Show detailed statistics
     const showStatsDisposable = commands.register('toolMonitor.showStats', async () => {
         const threadStats = getCurrentThreadStats();
-        const { totalCalls, totalSuccesses, totalFailures, totalTime } = getTotals();
+        const { totalCalls, totalSuccesses, totalFailures, totalTime, timedCalls } = getTotals();
 
         if (totalCalls === 0) {
             ui.showNotification('No tools have been executed in this thread yet.', { type: 'info' });
             return;
         }
 
-        const avgTime = totalCalls > 0 ? totalTime / totalCalls : 0;
         const successRate = totalCalls > 0
             ? ((totalSuccesses / totalCalls) * 100).toFixed(1)
             : '0.0';
@@ -555,8 +582,9 @@ export async function activate(context: PluginContext): Promise<PluginActivation
             `Total Executions: ${totalCalls}`,
             `Successful: ${totalSuccesses} (${successRate}%)`,
             `Failed: ${totalFailures}`,
-            `Total Time: ${formatDuration(totalTime)}`,
-            `Average Time: ${formatDuration(avgTime)}`,
+            `Timed Executions: ${timedCalls}/${totalCalls}`,
+            `Total Time: ${timedCalls ? formatDuration(totalTime) : 'N/A'}`,
+            `Average Time: ${formatAverage({ totalTime, timedCalls })}`,
             '',
             '─── Per-Tool Breakdown ───',
             '',
@@ -567,13 +595,12 @@ export async function activate(context: PluginContext): Promise<PluginActivation
                 .sort((a, b) => b[1].calls - a[1].calls);
 
             for (const [tool, stats] of sortedTools) {
-                const toolAvgTime = stats.calls > 0 ? stats.totalTime / stats.calls : 0;
                 const toolSuccessRate = stats.calls > 0
                     ? ((stats.successes / stats.calls) * 100).toFixed(0)
                     : '0';
 
                 lines.push(`${tool}:`);
-                lines.push(`  Calls: ${stats.calls} | Success: ${toolSuccessRate}% | Avg: ${formatDuration(toolAvgTime)}`);
+                lines.push(`  Calls: ${stats.calls} | Success: ${toolSuccessRate}% | Avg: ${formatAverage(stats)}`);
 
                 if (stats.lastError) {
                     lines.push(`  Last error: ${stats.lastError.slice(0, 50)}${stats.lastError.length > 50 ? '...' : ''}`);
