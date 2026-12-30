@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- OhMyAlma — Lucide-style gauge arc + pulse on a 24px grid, 2px monochrome line, no fill or tile.
+       Theme-adaptive vector: stroke stays currentColor. assets/icon.png carries the low-saturation macaron ink. -->
+  <path d="M3.34 19a10 10 0 1 1 17.32 0"/>
+  <path d="M6.2 14h2.2l2-3.4 3.2 6.8 2-3.4h2.2"/>
+</svg>
