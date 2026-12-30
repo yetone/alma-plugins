@@ -1,156 +1,109 @@
 <p align="center">
-  <img src="./assets/icon.png" alt="OhMyAlma 图标" width="128" height="128" />
+  <img src="./assets/icon.png" alt="OhMyAlma 图标" width="112" height="112" />
 </p>
 
 <h1 align="center">OhMyAlma</h1>
 
 <p align="center">
-  <strong>为 Alma 打造的本地优先 AI Token 用量、实时速率与费用监控 —— 外加 16 套精调并通过 WCAG 校验的主题。</strong><br/>
-  <sub>Alma 原生 + Claude Code · Codex · Antigravity · Gemini CLI · Pi Agent · 自定义本地目录</sub>
+  <strong>Alma 全能本地控制台：Token 用量与费用监控 · 一键节能模式 · 定时巡检 · 16 套精调主题</strong><br/>
+  <sub>纯本地只读 · 零运行时依赖 · 仅 12 项最小权限 · Alma 原生 + Claude Code · Codex · Antigravity · Gemini CLI · Pi Agent</sub>
 </p>
 
 <p align="center">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.2.0-126e82?style=flat-square" />
   <img alt="简体中文" src="https://img.shields.io/badge/简体中文-8b5cf6?style=flat-square" />
   <a href="./README.md"><img alt="English" src="https://img.shields.io/badge/English-2563eb?style=flat-square" /></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green?style=flat-square" /></a>
-  <img alt="Alma plugin" src="https://img.shields.io/badge/Alma-plugin-0f59a4?style=flat-square" />
-  <img alt="Themes" src="https://img.shields.io/badge/themes-16-126e82?style=flat-square" />
+  <img alt="Themes" src="https://img.shields.io/badge/themes-16%20WCAG-126e82?style=flat-square" />
+  <img alt="Permissions" src="https://img.shields.io/badge/permissions-12%20minimal-0f59a4?style=flat-square" />
   <img alt="Runtime deps" src="https://img.shields.io/badge/runtime%20deps-0-brightgreen?style=flat-square" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-node%3Atest-1a6840?style=flat-square" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-59%20passing-1a6840?style=flat-square" />
+</p>
+
+<p align="center">
+  <a href="#-v120-核心亮点">核心亮点</a> ·
+  <a href="#-功能tab一键节能与定时巡检">节能与巡检</a> ·
+  <a href="#-16-套内置主题">16 套主题</a> ·
+  <a href="#-安装">快速安装</a> ·
+  <a href="#-技术架构与安全细节">技术与权限</a>
+</p>
+
+<p align="center">
+  <img src="./assets/screenshots/hero-overview.png" alt="OhMyAlma 玄墨深色与青瓷浅色双主题主界面预览（脱敏演示数据）" width="100%" />
+  <br/>
+  <sub>玄墨深色（左）与青瓷浅色（右）双主题对照 · 使用脱敏演示数据渲染</sub>
 </p>
 
 > [English](./README.md) | **简体中文**
 
 ---
 
-## 为什么选 OhMyAlma？
+## ✨ v1.2.0 核心亮点
 
-Alma 跑 AI Agent 很顺手，但想知道「今天烧了多少 Token、速度多快、花了多少钱」往往要自己翻 SQLite。
-**OhMyAlma** 把一块实时、纯本地的仪表盘装进 Alma，全程不联网也能用。
+| | |
+| :--- | :--- |
+| **⚡ 一键节能模式（「功能」Tab）**<br/>大圆形电源开关批量切换全队 Bot 到低成本模型；退出时按快照无损还原，支持正常态模型反显与漂移校验。 | **🛰 定时巡检（`room-watchdog`）**<br/>零 LLM Token 空转消耗，已并入主插件（递归 `setTimeout`）。提供运行五态、一键启停、立即巡检、房间多选与实时日志。 |
+| **📊 统一监控 & herdr 逐轮卡片**<br/>聚合 Alma（主对话 + 辅助消耗）与 5 大本地 CLI 源；在「实时」Tab 自动识别 herdr 会话，渲染 9 项逐轮用量卡片，支持 `↗` 深链跳转。 | **🎨 16 套 WCAG 2.1 主题**<br/>6 套中国传统色「墨观 Inkstone」+ 10 套「折纸玻璃 Origami Glass」，双通道接入 Alma，内置自动化对比度门禁。 |
 
-- 🔍 **一个面板看全部本地来源**：Alma 自己的 `chat_threads.db`（主对话 **与** 后台辅助消耗），
-  再加上 Claude Code、Codex CLI、Antigravity、Gemini CLI、Pi Agent 以及任意自定义本地目录。
-- 🛡️ **天生 WAL 安全**：Alma 数据库由**独立只读 OS 子进程**扫描，绝不在宿主进程内打开，
-  不干扰 SQLite WAL/SHM 锁，会话照常工作。
-- 🎨 **16 套主题，双通道接入 Alma**：6 套中国风「墨观 Inkstone」+ 10 套「折纸玻璃 Texzi Origami Glass」，
-  每套都带完整 25 槽语义色、Base46 语法配色与 3 色彩带，并受自动化 **WCAG 2.1 对比度门禁**约束。
-- 🔒 **隐私优先、零运行时依赖**：不读 API Key、不读对话内容、不上报遥测、不上传任何数据。
+---
 
-## 核心能力
+## ⚡ 「功能」Tab：一键节能与定时巡检
 
-### 📊 统一本地用量分析
+顶部第三个主 Tab **「功能」**（`data-tab="modes"` 兼容保留）集中收口了成本控制与多 Bot 协作巡检两大新能力——全程复用既有权限，**`manifest.json` 仍维持 12 项最小权限**。
 
-| 数据源 | 读取内容 | 说明 |
-| --- | --- | --- |
-| **Alma** | `usage_records`、`aux_usage_records`、`model_capabilities_cache`、`provider_models_cache`、`providers` | 只读、独立子进程、`rowid` 增量游标、5 维 Token 拆分、`is_generating` 活跃水位 |
-| **Claude Code** | 本地 JSONL 会话记录 | 可用 `CLAUDE_CONFIG_DIR` 指定 |
-| **Codex CLI** | 本地会话日志 | 可用 `CODEX_HOME` 指定 |
-| **Antigravity** | 本地 SQLite 用量统计 | **仅本地只读统计，无 Auth、无反代、不联网** |
-| **Gemini CLI** | 本地会话文件 | — |
-| **Pi Agent** | 本地会话文件 | — |
-| **额外目录** | 自定义本地目录 | 设置里每行一个路径 |
+<p align="center">
+  <img src="./assets/screenshots/functions-tab.png" alt="OhMyAlma 功能页：一键节能模式与定时巡检双拼预览" width="100%" />
+  <br/>
+  <sub>「功能」Tab 预览：左侧一键节能模式与正常态模型反显，右侧 room-watchdog 定时巡检与房间多选（脱敏演示数据）</sub>
+</p>
 
-- **实时视图与 herdr 逐轮用量**：实时 tokens/sec、当前生成状态、单步真实上下文水位（与 Alma 原生 `/api/threads/:id/context-usage` 口径对齐，支持黄灯 / 红灯阈值）、今日花费、按模型拆分；在「实时」Tab 内**自动识别 Alma / herdr / CLI 会话**，为 Claude Code 与 Antigravity 的 herdr 会话复刻 Alma 同款**逐轮 9 项用量卡片**（输入、输出、缓存读取、缓存命中率、总 Token、TTFT、耗时、均速/峰值速度，另附费用），严格只读本地日志且零新增权限。
-- **活跃上下文行跳转**：活跃上下文行右侧的 `↗` 按钮现在会真正跳转——Alma 会话走 `alma://thread/<id>` 深链（macOS 用 detached `open` 子进程唤起，因为插件宿主的 `ui.openExternal` 在内置 headless server 里是空壳；其他平台回退 `context.ui.openExternal`），非 Alma 会话（Claude Code / Codex 等）则在访达 / 系统文件管理器中打开其工作目录。跳转失败时把真实原因（`open` 退出码、stderr、errno）通过 toast 提示出来，不再静默降级成「只复制路径」；会话已删除或目录不存在时也带明确原因走下一步回退。
-- **定价优先级**：`用户自定义单价` → `Alma 宿主定价（capabilities.pricing）` →
-  `在线同步缓存（LiteLLM / models.dev）` → `内置快照` → `模糊匹配`。
-- **ACP 防重**：已被本地 CLI 源覆盖的记录会通过动态 ACP 映射去重（仅针对真实存在且启用的本地 CLI 源）。
-- **Alma 原生视觉与新图标**：面板全面对齐 Alma 扁平细描边表面体系与 10 个 `--alma-*` 语义变量（无底色偏色，兼容全部浅深/墨观/折纸玻璃主题），并自动跟随宿主当前主题的 `square` 方角与 `font` 字体；下拉、日期输入、复选框与分段选中态等原生控件统一扁平化为 1px 发丝边与主题感知自绘箭头，浮层改实色卡面（去掉系统高光/投影与毛玻璃），卡片与浮层保留 `--card-radius: 8px` 圆角（方正主题下控件仍直角）；KPI 卡片采用紧凑字号阶梯与 `tabular-nums` 等宽数字、标题不截断，语义成功/告警色达 WCAG AA 对比度；图标统一为 Lucide 风格 24 网格线性描边（`stroke-width 2`、round 端点，仪表弧 + 对称脉冲），面板内区块与 KPI 图标全为纯线条、去掉色块底片（KPI 按语义选型：总 Tokens 叠币、预估费用钞票、总请求数纸飞机、缓存命中靶心、Token 构成饼图、用量趋势上升折线箭头、近 26 周活跃度 2×2 热力格），全部数据色（KPI 指标、模型/来源配色、趋势渐变、Token 构成、热力色阶与 `--mon-*` 系列）统一收进 OKLCH 8 色低饱和多色相色板（同色度 `C=0.09`、45° 等距色相、双档明度交错），覆盖赭红、琥珀、苔橄榄、玉绿、青碧、晴蓝、紫苏、胭脂 8 个色相（浅色 `#904D49 / #AC7F49 / #626927 / #549A76 / #00717C / #5E8DBE / #675891 / #AE739A`，深色 `#CA827C / #EABA83 / #969F5D / #8FD7B0 / #49A8B3 / #97C9FD / #9C8DCA / #ECAED7`）；相邻色相 43.8–46.8°，全 28 对最小 Lab ΔE76 为 25.07 / 26.01；浅色对白底 ≥3.35:1（对 `#F4F5F7` ≥3.07:1），深色对 `#161B24` ≥5.75:1（对 `#1E2530` ≥5.13:1），语义成功色 `--ok #065F46` 与分类玉绿互不串味。映射规则：KPI 四卡各占一色相（总 Tokens 紫苏、预估费用琥珀、总请求数青碧、缓存命中玉绿）；Token 构成复用独立的 `--mon-fresh/write/read/out/think`（晴蓝 / 琥珀 / 玉绿 / 赭红 / 胭脂）；模型系列按 `SERIES_ORDER=[0,5,2,7,4,1,6,3]` 暖冷交错加 `fnv1a` 起始旋转、ΔE 25 阈值避撞，品牌色仅用于「来源」维度；活跃上下文水位按会话键分色（`--ctx-c`），warn/danger 语义改由卡片边框/徽标/数值承载，不再压平整条水位；热力色阶 `--hm-0..4` 走绿色渐阶（浅 `#E7EBF0 → #5C8F62`，深 `#1E2530 → #8ABF90`）；`assets/icon.svg` 为 `currentColor` 主题自适应矢量（与工具栏图标 `TOOLBAR_ICON_SVG` 同源），`assets/icon.png` 为 512×512 透明底、单一马卡龙茶青墨色（`#4B8288`，白底 4.3:1 / 深底 4.2:1）。趋势图与下方排行采用逐键同源分色；活跃上下文水位在正常态默认折叠为单行摘要，达到黄/红灯阈值自动展开置顶；全局面板字号缩放（`A-/A/A+`）放在「设置 → 1. 外观与语言」，宽屏下趋势图与排行自动双列并排。支持状态栏项、预算条、上下文预警与快速主题切换。
+### 1. 一键节能模式
 
-### ⚡ 节能模式（「功能」Tab）
+- **大圆形电源开关**：88–96 px，在 `square` 方正主题下仍保持正圆，配三态胶囊（已开启 / 未开启 / 部分匹配）与防重入 busy 保护。
+- **共享配置，无硬编码**：与 `green` 技能共享 `~/.config/alma/skills/green/config.json`（v1 结构不变），不 spawn shell、不依赖 `green.sh`、不硬编码 bot slug。
+- **正常态模型反显**：设置弹窗列出全部机器人（含 `@alma`）的**正常（非节能）态模型**（取自 `restore.bots` 快照，缺失时用 `/api/bots` 兜底）；若快照与宿主实际不一致会标出漂移并提供「从 Alma 同步」。
+- **原子安全写入**：`tmp + rename` 原子写盘，JSON 损坏直接拒绝；`off` 态保存仅写盘，`on` 态保存带 `applyIfActive` 立即通过 Alma 本地 API 生效并回读刷新。
 
-顶部第三个主 Tab「功能」（`data-tab="modes"` 保持不变以兼容旧版，位于「概览 / 实时」右侧）提供一键把所有机器人
-降级到低成本模型的能力，与 `green` 技能共享同一份配置文件
-（`~/.config/alma/skills/green/config.json`，v1 结构不变）：不 spawn shell、不依赖 `green.sh`、
-也不硬编码 bot slug。
+### 2. 定时巡检（`room-watchdog`）
 
-- **界面**：一个大圆形电源开关（88–96 px，在 `square` 方正主题下仍保持正圆）+ 状态胶囊
-  （已开启 / 未开启 / 部分匹配）+ 设置按钮弹窗（按 Alma 自有的 `/api/models` + `/api/providers`
-  目录生成每 bot 可选模型，并遵守各模型合法的 `reasoningLevels`），下方扁平列表实时显示
-  **每个机器人当前实际使用的模型**，开关或保存后自动回读刷新。
-- **三态判定**：`on` / `off` / `partial` 只在**可切换**的机器人上计算（`green` 目标与 `restore`
-  目标不同的才算），因此节能与常态本就是同一模型的固定 bot 不会把空闲状态误判成 `partial`。
-- **安全写入**：配置原子写（tmp + rename）；JSON 损坏时直接拒绝并不覆写原文件；开启时把当前每
-  bot 模型快照进 `restore.bots`，且不覆写已有 restore 记录。
-- **应用语义**：`off` 态保存只写盘不打断运行态；`on` 态保存带 `applyIfActive`，写盘后立即通过
-  Alma 本地 API 生效（`PUT /api/bots/:slug`、`PUT /api/settings` 的 `chat` 段浅合并），随后回读
-  状态保证列表与真实模型一致；切换/保存期间有 busy 标记防重入。
-- **正常态反显**：设置弹窗列出全部机器人（含 `@alma`）在**正常（非节能）状态**下的模型，取自
-  `restore.bots` 快照；快照缺失时用 `/api/bots` 当前模型兜底，快照与 Alma 实际不一致时标出漂移并
-  提供「从 Alma 同步」；保存写回快照，`off` 态下同时通过 `PUT /api/bots/:slug` 同步到 Alma，面板
-  与 Alma 设置保持一致。
-- **零新增权限**：全程复用既有 `network:localhost` 与 `filesystem:read/write`，manifest 仍为 12 项。
+- **已并入主插件**：`room-watchdog.py` 随仓库发布并通过 `context.extensionPath` 定位（避开 `bun build` 后 `import.meta.url` 指向 `plugin-cache/` 的陷阱），不再需要独立插件目录。
+- **零硬编码、零 Token 空转**：默认每 120 秒递归 `setTimeout` 巡检（启动后 15 秒首轮，单轮 90 秒超时先 `SIGTERM` 后 `SIGKILL`），不调用 LLM。`python3` 按 `ROOM_WATCHDOG_PYTHON` → `/usr/bin/python3`、`/opt/homebrew/bin/python3`、`/usr/local/bin/python3`、`~/.local/bin/python3` → `python3` 兜底。
+- **可视化设置弹窗**：齿轮按钮支持 4 个参数——巡检间隔（秒，30–3600）、静默判定阈值（分钟，1–1440）、唤醒冷却（分钟，0–1440）、每批最多唤醒（1–10）；以及**群聊房间多选列表**（默认全选 `rooms: []`）和「巡检范围」绝对路径多行文本框。保存后立即重排定时器，**无需重启 Alma**。
+- **旧 LaunchAgent 防双跑提醒**：若检测到 `~/Library/LaunchAgents/com.alma.room-watchdog.plist` 仍在磁盘，卡片自动亮起 warn 徽标与提示行。
 
-### 🛰 定时巡检（room-watchdog）
+<details>
+<summary>展开查看 room-watchdog 环境变量、房间白名单与共享契约</summary>
 
-「功能」页下方接管零 Token 的房间定时巡检，已并入 OhMyAlma 主插件（不调用 LLM，`manifest.json`
-仍为 12 项权限，复用既有 `process:spawn` / `filesystem:read/write` / `network:localhost`）。脚本
-`room-watchdog.py` 随仓库发布，按 `context.extensionPath` 解析（`bun build` 后 `import.meta.url`
-会指向 `plugin-cache/`，所以不用它），不再有独立的 room-watchdog 插件目录。
+- **环境变量注入**：`WATCHDOG_SCOPE_ROOTS`（`:` 分隔绝对路径；留空不过滤并记 `warn`）、`WATCHDOG_ROOM_IDS`（逗号分隔；留空遍历全部群聊房间）、`WATCHDOG_ALMA_API`、`WATCHDOG_NATIVE_LOG`（非 macOS 跳过）、`WATCHDOG_ALMA_DB`；`alma` 二进制通过 `shutil.which("alma")` 兜底 `~/.local/bin/alma`。
+- **群聊白名单**：仅巡检 `mode === "group" && members.length >= 2` 的房间；私聊/空成员/未知模式记日志跳过。若选中房间全被过滤则打 `warn` 并写入快照（退出码仍为 0）；`/api/rooms` 失败且无选中项时记 error 并 `exit 1`。
+- **共享文件与 RPC**：状态快照写入 `~/.config/alma/room-watchdog-plugin-state.json`（含 `targetRooms: {mode, count, targets, skipped} | null`），配置文件为 `~/.config/alma/room-watchdog-config.json`（优先级：配置文件 > 环境变量 > 默认值），日志在 `~/.config/alma/logs/room-watchdog-plugin.log` 与 `room-watchdog.log`。暴露 RPC：`watchdog.status` / `toggle` / `runNow` / `saveConfig` / `openLog` / `rooms`。
 
-- **运行方式**：`src/watchdog.mjs` 用递归 `setTimeout`（默认间隔 120 秒、启动后 15 秒先跑一次，间隔
-  可在面板设置）每轮 spawn `room-watchdog.py`；`python3` 按 `ROOM_WATCHDOG_PYTHON` →
-  `/usr/bin/python3`、`/opt/homebrew/bin/python3`、`/usr/local/bin/python3`、
-  `~/.local/bin/python3` → `python3` 兜底；单轮 90 秒超时（先 `SIGTERM`，3 秒后 `SIGKILL`），spawn
-  报错会释放运行锁，不会卡死后续周期。脚本去掉了所有本机硬编码，全部由环境变量注入：
-  `WATCHDOG_SCOPE_ROOTS`（`:` 分隔的绝对路径；为空时不做 scope 过滤并打一条 `warn` 日志）、
-  `WATCHDOG_ROOM_IDS`（逗号分隔；为空时遍历 `GET /api/rooms` 的全部群聊房间）、`WATCHDOG_ALMA_API`、
-  `WATCHDOG_NATIVE_LOG`（非 macOS 跳过）、`WATCHDOG_ALMA_DB`，`alma` 二进制用
-  `shutil.which("alma")` 兜底 `~/.local/bin/alma`。
-- **房间筛选**：群聊白名单为 `mode === "group" && members.length >= 2`，私聊 / 空成员 / 未知 `mode`
-  一律跳过并记日志 `skip non-group room <id> (mode=..., members=n)`。`WATCHDOG_ROOM_IDS` 非空时选中项
-  也要过一遍白名单；若选中的房间全被过滤掉（例如旧配置残留私聊 ID），会打
-  `warn: all selected rooms skipped (non-group): ...` 并写入本轮快照（退出码仍为 0，不静默）；`/api/rooms`
-  拉取失败且无选中项时记 error 并 `exit 1`，有选中项则 warn 后按选中项继续。
-- **共享契约**：每轮写状态快照 `~/.config/alma/room-watchdog-plugin-state.json`（`cycles` /
-  `lastRunAt` / `lastExitCode` / `lastDurationMs` / `lastError` / `launchAgentActive` / `config` /
-  `targetRooms`）与日志 `~/.config/alma/logs/room-watchdog-plugin.log`（脚本自身日志在
-  `~/.config/alma/logs/room-watchdog.log`）。脚本收尾向 stdout 打印一行
-  `WATCHDOG_RESULT {"rooms":{"mode":"all|selected","count":N,"targets":[...],"skipped":[...]}}`，主插件解析后
-  把本轮筛选结果写进快照 `targetRooms: {mode, count, targets, skipped} | null`（`targets`/`skipped`
-  截断到 50 条；未跑过一轮 / 无该行 / JSON 损坏时为 `null`，解析失败只记 warn 不改退出码），方便直接
-  复核 `rooms: []` 时遍历到哪些群聊房间。RPC：`watchdog.status` / `toggle` / `runNow` / `saveConfig` /
-  `openLog` / `rooms`（`watchdog.rooms` 只返回群聊房间并带 `memberCount`）。
-- **面板区块**：功能页下方是一张扁平卡片：五态徽标（运行中 / 已暂停 / 已停用 / 未安装 / 异常）、启用
-  开关、「立即巡检」按钮、上次运行/耗时/退出码/周期数元信息、最近日志（带「打开日志」链接）；若旧
-  macOS LaunchAgent 的 plist（`~/Library/LaunchAgents/com.alma.room-watchdog.plist`）仍在磁盘上，
-  则显示「旧 LaunchAgent 仍在」warn 徽标与提示行，避免下次登录后重复巡检。切到该 Tab 时加载状态，离开
-  即停止轮询。
-- **巡检设置**：卡片「立即巡检」左侧的齿轮按钮打开设置弹窗，含 4 个数值字段——巡检间隔（秒，30–3600）、
-  静默判定阈值（分钟，1–1440）、唤醒冷却（分钟，0–1440）、每批最多唤醒（1–10）——以及巡检房间多选
-  列表：默认勾选「全部房间（默认）」（`rooms: []`，自动巡检所有群聊房间），取消后从 `watchdog.rooms`
-  拉取群聊房间列表多选（整行可点、显示成员数与「已暂停」标签，带「全选 / 清空」），至少选择一个否则
-  保存被禁用；另有「巡检范围」多行文本域（每行一个绝对路径，写入 `scopeRoots`，留空则脚本按不过滤
-  处理并打 warn）。配置落盘到 `~/.config/alma/room-watchdog-config.json`，schema 为
-  `{enabled, intervalSec, silenceSec, cooldownSec, maxWakes, scopeRoots, rooms}`，取值优先级为
-  **配置文件 > 环境变量 > 默认值**；越界或非法值在面板行内红字提示并禁用保存，主插件侧同样直接拒绝
-  不落盘；写盘用 `.tmp-<pid>-<ts>` + rename 原子替换。保存后立即按新间隔重排定时器，**无需重启
-  Alma**，正在运行的子进程不会被 kill，新配置下一轮生效。
+</details>
 
-### 🧱 WAL 安全扫描架构
+---
 
-```
-Alma 宿主进程（Node）                  独立只读子进程（spawn）
-┌───────────────────────────┐           ┌────────────────────────────────────┐
-│ 仅 statSync() 取签名       │  spawn →  │ PRAGMA query_only = ON             │
-│ 单飞合流（single-flight）  │  stdin →  │ PRAGMA busy_timeout = 2000         │
-│ 8s 超时 + 失败保留缓存     │  ← stdout │ rowid 游标查询 + JSON 裁切回传      │
-│ dispose() 回收             │           │ exit                               │
-└───────────────────────────┘           └────────────────────────────────────┘
-```
+## 📊 统一本地用量分析与实时视图
 
-- 不用 `worker_threads`（共享 PID，仍会释放 POSIX 锁）、不用 `immutable=1`（读不到未 checkpoint 的 WAL 写入）、
-  不用 `execFileSync` / `spawnSync`（会卡住 Alma 事件循环）。
-- `src/sqlite-compat.mjs` 内的守卫会禁止宿主进程打开 `chat_threads.db`，只有子进程被放行。
-- 子进程超时或失败时保留上一次有效快照，绝不抛未捕获异常。
+- **全来源聚合**：Alma 自身 `chat_threads.db`（主对话 **与** 后台辅助消耗）+ Claude Code、Codex CLI、Antigravity、Gemini CLI、Pi Agent 与任意自定义本地目录。
+- **实时视图与 herdr 逐轮用量**：实时 tokens/sec、生成状态、单步真实上下文水位（与 Alma 原生 `/api/threads/:id/context-usage` 对齐，正常态折叠为单行摘要，超黄/红灯自动展开置顶）；自动识别 herdr 会话，复刻 **逐轮 9 项用量卡片**（输入、输出、缓存读取、缓存命中率、总 Token、TTFT、耗时、均速/峰值速度与费用）。
+- **活跃上下文行跳转**：点击行右侧 `↗` 真正跳转——Alma 会话走 `alma://thread/<id>` 深链（macOS 经 detached `open` 子进程唤起，其他平台回退 `context.ui.openExternal`），非 Alma 会话打开其工作目录；失败时通过 toast 展示真实退出码/原因。
+- **定价优先级**：`用户自定义单价` → `Alma 宿主定价（capabilities.pricing）` → `在线同步缓存（LiteLLM / models.dev）` → `内置快照` → `模糊匹配`。
+- **ACP 防重**：仅针对真实存在且启用的本地 CLI 源动态映射去重。
 
-### 🎨 内置 16 套主题
+---
 
-所有主题同时接入 Alma 的两条通道：
+## 🎨 16 套内置主题
 
-- `custom-themes`（Base46）—— 语法高亮、终端 ANSI、随系统明暗切换。
-- `plugin-themes` —— 25 个语义槽（`background`、`card`、`popover`、`input`、`sidebar*`、
-  `chatUserBg`、`border`、`ring`、`muted` / `mutedForeground` …），浅色深色都有真正的多阶表面。
+所有主题均通过 **`custom-themes`（Base46）** 与 **`plugin-themes`（25 语义槽）** 双通道接入 Alma，自动跟随宿主 `square` 方角与字体设置，并由自动化 **WCAG 2.1 对比度门禁**护航（正文 ≥ 7.0:1，其余语义槽 ≥ 4.5:1）。
+
+<p align="center">
+  <img src="./assets/screenshots/themes-palette.png" alt="OhMyAlma 16 套内置主题真实色板预览" width="100%" />
+  <br/>
+  <sub>色值直接读取自 <code>src/themes.mjs</code>：上排 6 套墨观 Inkstone（方角），其余 10 套折纸玻璃 Origami Glass（圆角）</sub>
+</p>
+
+<details>
+<summary>展开查看全部 16 套主题色值对照表与面板色板规范</summary>
 
 | Theme | Type | Canvas | Sidebar | Card | Accent | Ribbon |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -171,12 +124,15 @@ Alma 宿主进程（Node）                  独立只读子进程（spawn）
 | **Texzi Mist White Light (素白微岚·浅色)** | light | ![](https://img.shields.io/badge/-ffffff-ffffff?style=flat-square) | ![](https://img.shields.io/badge/-f3f5f7-f3f5f7?style=flat-square) | ![](https://img.shields.io/badge/-f5f6f8-f5f6f8?style=flat-square) | ![](https://img.shields.io/badge/-394b61-394b61?style=flat-square) | ![](https://img.shields.io/badge/-d9d5d0-d9d5d0?style=flat-square) ![](https://img.shields.io/badge/-9eb0c5-9eb0c5?style=flat-square) ![](https://img.shields.io/badge/-c4cfd9-c4cfd9?style=flat-square) |
 | **Texzi Mist White Dark (素白微岚·深色)** | dark | ![](https://img.shields.io/badge/-14161a-14161a?style=flat-square) | ![](https://img.shields.io/badge/-121519-121519?style=flat-square) | ![](https://img.shields.io/badge/-1b1e24-1b1e24?style=flat-square) | ![](https://img.shields.io/badge/-b8cbe0-b8cbe0?style=flat-square) | ![](https://img.shields.io/badge/-c9cdd6-c9cdd6?style=flat-square) ![](https://img.shields.io/badge/-8ea4bd-8ea4bd?style=flat-square) ![](https://img.shields.io/badge/-b2c2d2-b2c2d2?style=flat-square) |
 
-- **墨观 Inkstone**（6 套，方角）：中国传统色，10 级表面层次，「红做记号、青做动作」（朱红留给关键字 / 错误 / 标签，
-  交互蓝青用于按钮、焦点与选中态）。
-- **折纸玻璃 Origami Glass**（10 套，5 色系 × 浅 / 深，圆角）：分层玻璃质感，带标志性 3 段彩带预览。
-- **WCAG 2.1 门禁**：正文 ≥ 7.0:1；弱化文字、主按钮、行内代码、语法配色与语义槽 ≥ 4.5:1，全部在 `npm test` 中强制校验。
+- **面板色板**：统一使用 OKLCH 8 色低饱和多色相分类色板（`C=0.09`、45° 等距色相，浅色 `#904D49 / #AC7F49 / #626927 / #549A76 / #00717C / #5E8DBE / #675891 / #AE739A`，深色 `#CA827C / #EABA83 / #969F5D / #8FD7B0 / #49A8B3 / #97C9FD / #9C8DCA / #ECAED7`，最小 Lab ΔE76 为 `25.07 / 26.01`）；语义成功色 `--ok #065F46` 与分类玉绿互不串味。
+- **图标体系**：Lucide 风格 24 网格线性描边（`stroke-width 2`、round 端点）；`assets/icon.svg` 为 `currentColor` 主题自适应矢量（与工具栏 `TOOLBAR_ICON_SVG` 同源），`assets/icon.png` 为 512×512 透明底单色茶青墨色（`#4B8288`）。
+- **字体缩放与宽屏排版**：全局字号缩放（`A-/A/A+`）位于「设置 → 1. 外观与语言」；宽屏下趋势图与排行自动双列并排。
 
-## 安装
+</details>
+
+---
+
+## 📦 安装
 
 ### 1. Alma 插件商店（推荐）
 
@@ -186,7 +142,7 @@ Alma 宿主进程（Node）                  独立只读子进程（spawn）
 
 Alma 中打开 *插件 → 从 URL 安装*，粘贴：
 
-```
+```text
 https://github.com/wahaha1024/OhMyAlma
 ```
 
@@ -197,24 +153,60 @@ Alma 会下载仓库并直接用内置 `bun` 加载 `main.ts`。
 ```bash
 git clone https://github.com/wahaha1024/OhMyAlma.git
 cd OhMyAlma
-npm test          # 离线测试套件（不依赖真实数据）
+npm test          # 离线测试套件（59 项，不依赖真实数据）
 npm run sync      # 复制到 ~/.config/alma/plugins/oh-my-alma 并热重载 Alma
 ```
 
-> `npm run sync` 会复制除 `.git`、`.github`、`node_modules`、`tests` 外的全部文件，然后调用
-> `POST http://127.0.0.1:23001/api/plugins/refresh`。
+> `npm run sync` 会复制除 `.git`、`.github`、`node_modules`、`tests` 外的全部文件，然后调用 `POST http://127.0.0.1:23001/api/plugins/refresh`。
 
-## 命令列表
+---
+
+## 🛡 技术架构与安全细节
+
+<details>
+<summary><b>数据源明细表</b></summary>
+
+| 数据源 | 读取内容 | 说明 |
+| --- | --- | --- |
+| **Alma** | `usage_records`、`aux_usage_records`、`model_capabilities_cache`、`provider_models_cache`、`providers` | 只读、独立子进程、`rowid` 增量游标、5 维 Token 拆分、`is_generating` 活跃水位 |
+| **Claude Code** | 本地 JSONL 会话记录 | 可用 `CLAUDE_CONFIG_DIR` 指定 |
+| **Codex CLI** | 本地会话日志 | 可用 `CODEX_HOME` 指定 |
+| **Antigravity** | 本地 SQLite 用量统计 | **仅本地只读统计，无 Auth、无反代、不联网** |
+| **Gemini CLI** | 本地会话文件 | — |
+| **Pi Agent** | 本地会话文件 | — |
+| **额外目录** | 自定义本地目录 | 设置里每行一个路径 |
+
+</details>
+
+<details>
+<summary><b>WAL 安全扫描架构</b></summary>
+
+```text
+Alma 宿主进程（Node）                  独立只读子进程（spawn）
+┌───────────────────────────┐           ┌────────────────────────────────────┐
+│ 仅 statSync() 取签名       │  spawn →  │ PRAGMA query_only = ON             │
+│ 单飞合流（single-flight）  │  stdin →  │ PRAGMA busy_timeout = 2000         │
+│ 8s 超时 + 失败保留缓存     │  ← stdout │ rowid 游标查询 + JSON 裁切回传      │
+│ dispose() 回收             │           │ exit                               │
+└───────────────────────────┘           └────────────────────────────────────┘
+```
+
+- 不用 `worker_threads`（共享 PID，仍会释放 POSIX 锁）、不用 `immutable=1`（读不到未 checkpoint 的 WAL 写入）、不用 `execFileSync` / `spawnSync`（会卡住 Alma 事件循环）。
+- `src/sqlite-compat.mjs` 内的守卫会禁止宿主进程打开 `chat_threads.db`，只有子进程被放行。
+- 子进程超时或失败时保留上一次有效快照，绝不抛未捕获异常。
+
+</details>
+
+<details>
+<summary><b>命令列表与设置项一览</b></summary>
 
 | 命令 ID | 名称 | 作用 |
 | --- | --- | --- |
-| `oh-my-alma.openPanel` | 打开 / 切换用量面板 | 打开仪表盘（概览 / 监控 / 明细 / 实时 / 设置） |
+| `oh-my-alma.openPanel` | 打开 / 切换用量面板 | 打开仪表盘（概览 / 监控 / 明细 / 实时 / 功能 / 设置） |
 | `oh-my-alma.refresh` | 立即刷新 Token 数据 | 带原生进度提示的全量重扫 |
 | `oh-my-alma.copyTodaySummary` | 复制今日摘要 | 复制今日用量与费用摘要（面板未打开时降级为可选中弹窗） |
 | `oh-my-alma.switchInkstoneTheme` | 快速切换主题 | 原生 QuickPick 选择 16 套主题并增量同步 |
 | `oh-my-alma.syncInkstoneThemes` | 同步全部 16 套主题 | 二次确认后安全合并写入 Alma 自定义主题库 |
-
-## 设置项一览
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -229,9 +221,12 @@ npm run sync      # 复制到 ~/.config/alma/plugins/oh-my-alma 并热重载 Alm
 | `claudeDir`, `codexDir`, `extraFolders` | `""` | 自定义配置目录 / 额外本地目录（每行一个） |
 | `showBudgetStrip`, `dailyBudgetUsd`, `monthlyBudgetUsd` | `false`, `0`, `0` | 预算条与每日 / 每月预警 |
 
-## 权限说明（最小化，共 12 项）
+</details>
 
-每项权限都有真实调用点，没有冗余。
+<details>
+<summary><b>权限说明（最小化，共 12 项）</b></summary>
+
+每项权限都有真实调用点，没有冗余。未申请：`tools:register`、`clipboard:write`。
 
 | 权限 | 用途 |
 | --- | --- |
@@ -246,55 +241,38 @@ npm run sync      # 复制到 ~/.config/alma/plugins/oh-my-alma 并热重载 Alm
 | `chat:write` | 检测到费用异常时创建诊断会话 |
 | `system:openExternal` | 非 macOS 平台唤起系统 URL / 打开目录（macOS 走 `process:spawn` 的 `open`） |
 | `ui:webview` | 渲染插件面板 |
-| `process:spawn` | 拉起隔离的只读子进程查询 `chat_threads.db` |
+| `process:spawn` | 拉起隔离的只读子进程查询 `chat_threads.db` 与定时巡检脚本 |
 
-未申请：`tools:register`、`clipboard:write`。
+</details>
 
-## 隐私与安全
+<details>
+<summary><b>隐私与安全、实测性能</b></summary>
 
 - **数据全部留在本机**：无遥测、无统计上报、无远程上传。
 - **不读取 API Key 或凭证列**：只查询用量 / Token / 费用行与非敏感模型元信息。
 - **不含 Antigravity Auth 或反代**：Antigravity 支持仅为本地只读用量统计。
 - **不做 SSH 远程采集**：OpenCode 用量通过 Alma 的 `opencode-acp` 桥接记录计数，不单独直读其本地库。
 
-## 实测性能
-
-本机实测环境：macOS 15.8（x86_64）/ Node 26.15.1。实际耗时随数据库与会话文件体积变化，关键是不阻塞 Alma 事件循环。
-
 | 场景 | 实测结果 |
 | --- | --- |
-| 真实 26 MB `chat_threads.db` 全量扫描（23 条主记录 + 1,426 条辅助记录，含独立子进程启动） | **176 ms** |
-| 数据库未变化时的增量刷新（宿主侧仅 `statSync` 签名，不拉起子进程） | **0.2 ms** |
-| 离线测试套件：33 项测试（含临时 SQLite Fixture、herdr 逐轮解析与 WCAG 门禁） | **约 1.7 s** |
-| 单文件打包：`bun build main.ts`（15 个模块） | **约 251 KB**，约 17 ms |
+| 真实 26 MB `chat_threads.db` 全量扫描（23 条主记录 + 1,426 条辅助记录，含子进程启动） | **176 ms** |
+| 数据库未变化时的增量刷新（宿主侧仅 `statSync` 签名） | **0.2 ms** |
+| 离线测试套件（v1.2.0：**59 项测试**，含 SQLite Fixture、watchdog、herdr 解析与 WCAG 门禁） | **约 2.1 s** |
+| 单文件打包：`bun build main.ts`（v1.2.0） | **约 320 KB** |
 | WCAG 2.1 审计：全部 16 套主题 × 25 个语义槽 | 约 2.5 ms |
 
-## 开发与测试
+> 扫描耗时测于 macOS 15.8（x86_64）/ Node 26.15.1；测试与打包数据对应 v1.2.0 签发复跑。
 
-```bash
-npm test
-```
+</details>
 
-离线测试套件（Node 内置 test runner + 临时 SQLite Fixture）覆盖：
-
-- Manifest 结构、最小权限清单、主题派生无漂移、25 个语义槽完整。
-- 16 套主题的 WCAG 2.1 对比度门禁。
-- WAL/SHM 不分裂回归、PID 隔离（`workerPid !== hostPid`）、并发 `force: true` 单飞、超时 / 失败降级与 `dispose()` 清理。
-- 定价优先级、增量游标、ACP 防重、单步真实上下文水位及 herdr 逐轮 9 项解析（Claude Code `message.id` last-wins 去重与 Antigravity `step_index` 单调过滤）。
-- 发布门禁：`manifest.json` / `package.json` / `CHANGELOG.md` 版本一致、必需元数据字段、无旧品牌资产、无私人绝对路径。
-
-项目结构、硬性规则与新增主题步骤见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+---
 
 ## 致谢与许可
 
-- **折纸玻璃 Origami Glass** 色板改编自 [AiurArtanis/texzi-origami-orca](https://github.com/AiurArtanis/texzi-origami-orca)
-  （MIT，Copyright (c) 2026 AiurArtanis (Texzi)），其设计系统位于
-  [AiurArtanis/texzi](https://github.com/AiurArtanis/texzi)。
+- **折纸玻璃 Origami Glass** 色板改编自 [AiurArtanis/texzi-origami-orca](https://github.com/AiurArtanis/texzi-origami-orca)（MIT，Copyright (c) 2026 AiurArtanis (Texzi)），设计系统位于 [AiurArtanis/texzi](https://github.com/AiurArtanis/texzi)。
 - **墨观 Inkstone** 层次设计参考 [Konata9/inkstone](https://github.com/Konata9/inkstone)（MIT）。
-- 完整第三方声明见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
+- 完整第三方声明见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)；项目结构与贡献规范见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 - OhMyAlma 本体以 [MIT License](./LICENSE) 授权，Copyright (c) 2026 wahaha1024。
-
----
 
 <p align="center"><sub>为 Alma 社区用心打造 · 如果 OhMyAlma 帮你省下了一笔意外账单，点个 ⭐ 让更多人看到它。</sub></p>
 

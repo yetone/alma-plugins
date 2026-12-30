@@ -1,185 +1,109 @@
 <p align="center">
-  <img src="./assets/icon.png" alt="OhMyAlma icon" width="128" height="128" />
+  <img src="./assets/icon.png" alt="OhMyAlma icon" width="112" height="112" />
 </p>
 
 <h1 align="center">OhMyAlma</h1>
 
 <p align="center">
-  <strong>Local-first AI token, live throughput &amp; cost monitor for Alma — plus 16 hand-tuned, WCAG-checked themes.</strong><br/>
-  <sub>Alma native + Claude Code · Codex · Antigravity · Gemini CLI · Pi Agent · your own folders</sub>
+  <strong>Local-first console for Alma: Token &amp; cost monitor · One-click energy saving · Scheduled patrol · 16 curated themes</strong><br/>
+  <sub>100% local read-only · 0 runtime deps · 12 minimal permissions · Alma native + Claude Code · Codex · Antigravity · Gemini CLI · Pi Agent</sub>
 </p>
 
 <p align="center">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.2.0-126e82?style=flat-square" />
   <a href="./README.zh-CN.md"><img alt="简体中文" src="https://img.shields.io/badge/简体中文-8b5cf6?style=flat-square" /></a>
   <img alt="English" src="https://img.shields.io/badge/English-2563eb?style=flat-square" />
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green?style=flat-square" /></a>
-  <img alt="Alma plugin" src="https://img.shields.io/badge/Alma-plugin-0f59a4?style=flat-square" />
-  <img alt="Themes" src="https://img.shields.io/badge/themes-16-126e82?style=flat-square" />
+  <img alt="Themes" src="https://img.shields.io/badge/themes-16%20WCAG-126e82?style=flat-square" />
+  <img alt="Permissions" src="https://img.shields.io/badge/permissions-12%20minimal-0f59a4?style=flat-square" />
   <img alt="Runtime deps" src="https://img.shields.io/badge/runtime%20deps-0-brightgreen?style=flat-square" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-node%3Atest-1a6840?style=flat-square" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-59%20passing-1a6840?style=flat-square" />
+</p>
+
+<p align="center">
+  <a href="#-whats-new-in-v120">Highlights</a> ·
+  <a href="#-functions-tab-energy-saving--scheduled-patrol">Functions Tab</a> ·
+  <a href="#-16-built-in-themes">16 Themes</a> ·
+  <a href="#-installation">Install</a> ·
+  <a href="#-architecture--security-details">Details &amp; Permissions</a>
+</p>
+
+<p align="center">
+  <img src="./assets/screenshots/hero-overview.png" alt="OhMyAlma Xuanmo Dark and Qingci Light dual-theme dashboard preview with anonymized demo data" width="100%" />
+  <br/>
+  <sub>Xuanmo Dark (left) vs. Qingci Light (right) · Rendered with anonymized demo data</sub>
 </p>
 
 > **English** | [简体中文](./README.zh-CN.md)
 
 ---
 
-## Why OhMyAlma?
+## ✨ What's New in v1.2.0
 
-Alma is great at running AI agents — but knowing *how many tokens you burned, at what speed, and
-what it cost* usually means digging through SQLite by hand. **OhMyAlma** puts a live, local-only
-dashboard inside Alma and never touches the network to do it.
+| | |
+| :--- | :--- |
+| **⚡ One-click Energy Saving (Functions tab)**<br/>Big circular power switch to downgrade all bots to low-cost models; restores losslessly from snapshot with normal-state mirroring and drift checks. | **🛰 Scheduled Patrol (`room-watchdog`)**<br/>Zero LLM token idle checks, now built right into OhMyAlma (recursive `setTimeout`). Five-state badge, toggle, Run now, room multi-select &amp; live logs. |
+| **📊 Unified Monitor &amp; herdr Turn Cards**<br/>Aggregates Alma (main + aux usage) and 5 local CLI sources; recognizes herdr chats with native-style 9-metric per-turn cards and `↗` deep-link jumps. | **🎨 16 WCAG 2.1 Themes**<br/>6 Chinese-ink **Inkstone** themes + 10 **Texzi Origami Glass** themes, wired into both Alma theme channels under an automated contrast gate. |
 
-- 🔍 **One dashboard, every local source** — Alma's own `chat_threads.db` (main turns **and**
-  background aux usage) plus Claude Code, Codex CLI, Antigravity, Gemini CLI, Pi Agent and any
-  extra folders you point it at.
-- 🛡️ **WAL-safe by design** — Alma's database is scanned from an **isolated read-only OS
-  subprocess**, never from Alma's host process, so SQLite WAL/SHM locks are never disturbed and
-  sessions keep working.
-- 🎨 **16 themes, two Alma theme channels** — 6 Chinese-ink **Inkstone** themes + 10 **Texzi
-  Origami Glass** themes, each shipping a full 25-slot semantic palette, Base46 syntax colors and
-  a 3-color ribbon, all enforced by an automated **WCAG 2.1 contrast gate**.
-- 🔒 **Privacy first, zero runtime dependencies** — no API keys, no conversation content, no
-  telemetry, no remote upload. Just you, your local files and the numbers.
+---
 
-## Features
+## ⚡ Functions Tab: Energy Saving &amp; Scheduled Patrol
 
-### 📊 Unified local usage analytics
+The third top-level tab, **Functions** (`data-tab="modes"` kept for compatibility), brings cost control and multi-bot room patrol together — reusing existing grants so **`manifest.json` stays at 12 minimal permissions**.
 
-| Source | What is read | Notes |
-| --- | --- | --- |
-| **Alma** | `usage_records`, `aux_usage_records`, `model_capabilities_cache`, `provider_models_cache`, `providers` | Read-only, isolated subprocess, `rowid` incremental cursor, 5-dimension token split, live `is_generating` water level |
-| **Claude Code** | Local JSONL transcripts | Configurable via `CLAUDE_CONFIG_DIR` |
-| **Codex CLI** | Local session logs | Configurable via `CODEX_HOME` |
-| **Antigravity** | Local SQLite usage stats | **Local read-only statistics only — no auth, no proxy, no network** |
-| **Gemini CLI** | Local session files | — |
-| **Pi Agent** | Local session files | — |
-| **Extra folders** | User-defined local directories | One path per line in settings |
+<p align="center">
+  <img src="./assets/screenshots/functions-tab.png" alt="OhMyAlma Functions tab: Energy-saving mode and room-watchdog patrol" width="100%" />
+  <br/>
+  <sub>Functions tab preview: Energy-saving mode &amp; normal-state mirror (left), room-watchdog patrol &amp; room multi-select (right) · Anonymized demo data</sub>
+</p>
 
-- **Live view & herdr per-turn breakdown**: live tokens/sec, active generation state, true single-turn context-window water level (aligned with Alma's native `/api/threads/:id/context-usage`, yellow / red thresholds), today's spend, per-model breakdown, plus **automatic Alma / herdr / CLI session recognition** with native-style **per-turn 9-metric usage cards** (input, output, cache read, cache hit %, total tokens, TTFT, duration, avg/peak tok/s, plus cost) for Claude Code and Antigravity herdr chats — strictly read-only, zero new permissions.
-- **Active-context row jump**: the `↗` button on an active-context row now really navigates — an Alma session opens the `alma://thread/<id>` deep link (macOS spawns a detached `open` child process because the plugin host's `ui.openExternal` is a no-op inside the bundled headless server; other platforms fall back to `context.ui.openExternal`), while a non-Alma session (Claude Code / Codex / …) opens its working directory in Finder / the system file manager. A failed jump surfaces the real cause (`open` exit code, stderr, errno) in the toast instead of silently degrading to "path copied only", and a deleted Alma thread or missing directory falls through to the next step with an explicit reason.
-- **Pricing priority**: `user override` → `Alma host pricing (capabilities.pricing)` →
-  `online-synced cache (LiteLLM / models.dev)` → `built-in snapshot` → `fuzzy match`.
-- **ACP de-duplication**: records already covered by a local CLI source are de-duplicated via the
-  dynamic ACP mapping (only real, enabled local CLI sources are considered).
-- **Alma-native UI & icon**: flat hairline surface hierarchy driven by Alma's 10 `--alma-*` theme variables (no background color cast across light/dark/Inkstone/Origami themes), automatically following the host theme's `square` corners and `font`; native controls (selects, date inputs, checkboxes, segmented tabs) are flattened to 1px hairline borders with theme-aware custom arrows and solid popovers instead of OS highlights or glass blur, while cards and floating layers keep an 8px `--card-radius` even in `square` host themes; KPI cards use a compact typographic ladder with `tabular-nums` values and no title truncation, and semantic ok/danger colors meet WCAG AA contrast. Every icon is a Lucide-style 24px-grid line glyph (`stroke-width 2`, round caps — gauge arc + symmetric pulse), panel and KPI icons are pure strokes with the tinted chip backgrounds removed (KPI glyphs are picked by meaning: stacked coins for total tokens, banknote for cost, paper plane for requests, bullseye for cache hits, pie chart for token composition, trending-up arrow for usage trend, 2×2 heatmap grid for 26-week activity), and all data colors — KPI accents, model/provider colors, chart gradients, composition bars, heatmap scale and `--mon-*` series — use one 8-color low-saturation, multi-hue categorical palette in OKLCH (`C=0.09`, 45° hue spacing, alternating lightness tiers) spanning ochre-red, amber, moss-olive, jade-green, teal, sky-blue, perilla-purple and rosy-mauve (light `#904D49 / #AC7F49 / #626927 / #549A76 / #00717C / #5E8DBE / #675891 / #AE739A`, dark `#CA827C / #EABA83 / #969F5D / #8FD7B0 / #49A8B3 / #97C9FD / #9C8DCA / #ECAED7`); adjacent hues are 43.8–46.8° apart with minimum Lab ΔE76 25.07 (light) / 26.01 (dark), light hues reach ≥3.35:1 on white (≥3.07:1 on `#F4F5F7`) and dark hues ≥5.75:1 on `#161B24` (≥5.13:1 on `#1E2530`), with semantic `--ok` `#065F46` kept distinct from categorical jade-green. Mapping rules: KPI icons fix one hue each (tokens perilla-purple, cost amber, requests teal, cache jade-green); Token composition uses independent `--mon-fresh/write/read/out/think` hues (sky-blue / amber / jade-green / ochre-red / rosy-mauve); model series rotate through `SERIES_ORDER=[0,5,2,7,4,1,6,3]` with an `fnv1a` starting offset and a ΔE 25 collision threshold, while brand colors are reserved for the source dimension; active context waterlines take distinct hues per session key (`--ctx-c`, with warn/danger carried by card border, badge and value rather than flattening the bar); the heatmap uses a green ramp (`--hm-0..4`, light `#E7EBF0 → #5C8F62`, dark `#1E2530 → #8ABF90`); `assets/icon.svg` is a theme-adaptive `currentColor` vector (same path data as the toolbar `TOOLBAR_ICON_SVG`), and `assets/icon.png` is a 512×512 transparent-background bitmap with a single macaron tea-green ink (`#4B8288`, 4.3:1 on white / 4.2:1 on dark). The trend chart and rankings below it share the same per-key series colors; the active context waterline stays collapsed to a one-line summary at normal level and auto-expands on yellow/red thresholds; global font scaling (`A-/A/A+`) lives in Settings → Appearance & Language, and wide panels lay out the trend chart and rankings side by side. Also ships a native status bar item, budget strip, context alerts, and quick theme picker.
+### 1. One-click Energy-saving Mode
 
-### ⚡ Energy-saving mode (Functions tab)
+- **Circular power switch**: 88–96 px (stays circular even under `square` host themes), paired with a three-state pill (`on` / `off` / `partial`) and a busy guard against concurrent operations.
+- **Shared config, zero hardcoding**: reuses `~/.config/alma/skills/green/config.json` (v1 schema) with no shell spawn, no `green.sh` dependency, and no hardcoded bot slugs.
+- **Normal-state mirroring**: the settings dialog lists every bot (including `@alma`) with its **normal (non-energy-saving) model** from `restore.bots` (falling back to `/api/bots` when missing), flags drift against Alma, and offers one-click **Sync from Alma**.
+- **Atomic safe writes**: `tmp + rename` writes; corrupted JSON is rejected untouched. Saving while `off` writes config only; saving while `on` (`applyIfActive`) applies immediately via Alma's local API and re-reads state.
 
-A third top-level tab, **Functions** (`data-tab="modes"` kept for compatibility, right of Overview / Live), manages a one-click
-model downgrade for every bot in Alma, reusing the same config file as the `green` skill
-(`~/.config/alma/skills/green/config.json`, v1 schema, shared — no shell spawn, no `green.sh`
-dependency, no hardcoded bot slugs).
+### 2. Scheduled Patrol (`room-watchdog`)
 
-- **UI**: one large circular power switch (88–96 px, stays circular even under `square` host themes)
-  with a state pill (on / off / partial), a settings button that opens a per-bot model picker
-  (populated from Alma's own `/api/models` + `/api/providers` catalog, respecting each model's legal
-  `reasoningLevels`), and a flat list showing each bot's **actual current model** that refreshes
-  after every toggle or save.
-- **Three-state detection**: `on` / `off` / `partial` is computed only over *switchable* bots
-  (bots whose `green` target differs from their `restore` target), so bots pinned to the same model
-  in both states can never make an idle mode look `partial`.
-- **Safe writes**: config is written atomically (tmp + rename); a corrupted JSON file is rejected
-  without overwriting it; turning the mode `on` snapshots the current per-bot models into
-  `restore.bots` without overwriting entries that already exist.
-- **Apply semantics**: saving while `off` only writes the config; saving while `on`
-  (`applyIfActive`) writes and immediately applies via Alma's local API
-  (`PUT /api/bots/:slug`, shallow-merged `chat` section in `PUT /api/settings`), then re-reads the
-  status so the bot list matches reality. Concurrent operations are guarded by a busy flag.
-- **Normal-state models**: the settings dialog lists every bot (including `@alma`) with the
-  **normal (non-energy-saving) model** mirrored from `restore.bots`; a missing snapshot falls back
-  to the model `/api/bots` currently reports, a mismatch between snapshot and Alma is flagged as
-  drift with a one-click **Sync from Alma**, and saving writes the snapshot back — when the mode is
-  `off` it also applies it to Alma via `PUT /api/bots/:slug` so the panel and Alma settings stay in
-  step.
-- **Zero new permissions**: everything goes through the existing `network:localhost` +
-  `filesystem:read/write` grants — the manifest stays at 12 entries.
+- **Built into the main plugin**: `room-watchdog.py` ships with this repo and resolves via `context.extensionPath` (never `import.meta.url`, which points into `plugin-cache/` after `bun build`) — no separate plugin folder needed.
+- **Zero hardcoding, zero token waste**: recursive `setTimeout` (default 120 s, first run 15 s after startup, 90 s timeout with `SIGTERM` → `SIGKILL`). `python3` resolves via `ROOM_WATCHDOG_PYTHON` → `/usr/bin/python3`, `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `~/.local/bin/python3` → `python3`.
+- **In-panel settings dialog**: gear button configures 4 fields — interval (seconds, 30–3600), silence threshold (minutes, 1–1440), wake cooldown (minutes, 0–1440), max wakes per batch (1–10) — plus a **group-room multi-select list** (default all rooms, `rooms: []`) and a patrol scope textarea. Reschedules immediately **without restarting Alma**.
+- **Legacy LaunchAgent guard**: shows a warning badge and hint row if `~/Library/LaunchAgents/com.alma.room-watchdog.plist` is still on disk to prevent double runs.
 
-### 🛰 Scheduled patrol (room-watchdog)
+<details>
+<summary>Expand room-watchdog env vars, group whitelist &amp; shared contract</summary>
 
-The **Functions** tab drives a zero-token periodic room watchdog that is now built into the
-OhMyAlma plugin itself (no LLM calls; `manifest.json` stays at 12 grants, reusing the existing
-`process:spawn`, `filesystem:read/write` and `network:localhost`). `room-watchdog.py` ships with the
-repository and is resolved through `context.extensionPath` (never `import.meta.url`, which points
-into `plugin-cache/` after `bun build`); there is no separate room-watchdog plugin directory.
+- **Env injection**: `WATCHDOG_SCOPE_ROOTS` (`:`-separated absolute paths; empty disables scope filtering and logs a `warn`), `WATCHDOG_ROOM_IDS` (comma-separated; empty walks all group rooms), `WATCHDOG_ALMA_API`, `WATCHDOG_NATIVE_LOG` (skipped on non-macOS), `WATCHDOG_ALMA_DB`; `alma` resolves via `shutil.which("alma")` with a `~/.local/bin/alma` fallback.
+- **Group whitelist**: only `mode === "group" && members.length >= 2` rooms are patrolled; DMs, empty lists and unknown modes are skipped and logged. If all selected rooms are filtered out, a `warn` is logged and written to the snapshot (exit code 0); if `/api/rooms` fails with no selection it logs error and exits 1.
+- **Files &amp; RPC**: snapshot at `~/.config/alma/room-watchdog-plugin-state.json` (includes `targetRooms: {mode, count, targets, skipped} | null`), config at `~/.config/alma/room-watchdog-config.json` (precedence: config file &gt; env &gt; defaults), logs at `~/.config/alma/logs/room-watchdog-plugin.log` and `room-watchdog.log`. RPC: `watchdog.status` / `toggle` / `runNow` / `saveConfig` / `openLog` / `rooms`.
 
-- **How it runs**: `src/watchdog.mjs` keeps a recursive `setTimeout` (120 s by default, first run
-  15 s after startup; configurable from the panel) and spawns `room-watchdog.py` each cycle;
-  `python3` resolves through `ROOM_WATCHDOG_PYTHON` → `/usr/bin/python3`,
-  `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `~/.local/bin/python3` → `python3`. A run
-  is capped at 90 s (`SIGTERM`, then `SIGKILL` after 3 s) and a spawn error releases the running
-  lock. All host-specific values are injected via environment variables (the script has no
-  hardcoded paths or room IDs): `WATCHDOG_SCOPE_ROOTS` (`:`-separated absolute paths; when empty the
-  scope filter is disabled and a `warn` is logged), `WATCHDOG_ROOM_IDS` (comma-separated; when empty
-  the script walks every group room from `GET /api/rooms`), `WATCHDOG_ALMA_API`,
-  `WATCHDOG_NATIVE_LOG` (skipped on non-macOS), `WATCHDOG_ALMA_DB`, and the `alma` binary through
-  `shutil.which("alma")` with a `~/.local/bin/alma` fallback.
-- **Room filtering**: the group whitelist is `mode === "group" && members.length >= 2`; DMs, empty
-  member lists and unknown modes are skipped and logged as `skip non-group room <id> (mode=...,
-  members=n)`. Non-empty `WATCHDOG_ROOM_IDS` selections are filtered through the same whitelist; if
-  every selected room is skipped (e.g. a stale DM ID in config) the script logs
-  `warn: all selected rooms skipped (non-group): ...` and records it in the run snapshot (exit code
-  stays 0 — never silent). When `/api/rooms` is unavailable and nothing is selected it logs an error
-  and exits 1; with selections it warns and continues with the selected IDs.
-- **Shared contract**: every cycle writes a snapshot to
-  `~/.config/alma/room-watchdog-plugin-state.json` (`cycles`, `lastRunAt`, `lastExitCode`,
-  `lastDurationMs`, `lastError`, `launchAgentActive`, `config`, `targetRooms`) plus a log in
-  `~/.config/alma/logs/room-watchdog-plugin.log` (the script logs to
-  `~/.config/alma/logs/room-watchdog.log`). At the end the script prints one stdout marker line
-  `WATCHDOG_RESULT {"rooms":{"mode":"all|selected","count":N,"targets":[...],"skipped":[...]}}`; the
-  plugin parses it into `targetRooms: {mode, count, targets, skipped} | null` in the snapshot
-  (`targets`/`skipped` capped at 50 entries; `null` before the first run, when the line is missing,
-  or when JSON is broken — parse failures only log a warning and never change the exit code), so the
-  effective selection of a run is inspectable without reading logs. RPC: `watchdog.status` /
-  `toggle` / `runNow` / `saveConfig` / `openLog` / `rooms` (`watchdog.rooms` returns only group
-  rooms with `memberCount`).
-- **Panel block**: a flat card in the Functions tab with a five-state badge (running / paused /
-  disabled / missing / error), an enable switch, a "Run now" button, last-run metadata (time,
-  duration, exit code, cycles), the recent log tail with an "Open log" link, and a warning badge
-  plus hint row whenever the legacy macOS LaunchAgent plist
-  (`~/Library/LaunchAgents/com.alma.room-watchdog.plist`) is still on disk. Status is loaded when the
-  tab opens and polling stops when you leave it.
-- **Watch settings**: the gear button to the left of "Run now" opens a settings dialog with four
-  numeric fields — interval (seconds, 30–3600), silence threshold (minutes, 1–1440), wake cooldown
-  (minutes, 0–1440), max wakes per batch (1–10) — plus a room multi-select list: "All rooms
-  (default)" is checked by default (`rooms: []`, patrol every group room); unchecking it loads the
-  group rooms from `watchdog.rooms` (full-row clickable items showing member count and a "Paused"
-  tag, with Select all / Clear) and at least one room is required to save. A "Patrol scope"
-  textarea takes one absolute path per line (`scopeRoots`; empty lets the script skip filtering and
-  log a warning). Settings persist to `~/.config/alma/room-watchdog-config.json` with schema
-  `{enabled, intervalSec, silenceSec, cooldownSec, maxWakes, scopeRoots, rooms}` and precedence
-  **config file > environment variables > defaults**. Out-of-range or invalid values show an inline
-  error and disable Save; the plugin rejects them too without writing. Writes use an atomic
-  `.tmp-<pid>-<ts>` + rename replace. After saving, the timer is rescheduled immediately — **no Alma
-  restart needed** — and a running child process is not killed; the new settings apply from the next
-  cycle.
+</details>
 
-### 🧱 WAL-safe scanning architecture
+---
 
-```
-Alma host process (Node)                Isolated read-only subprocess (spawn)
-┌───────────────────────────┐           ┌────────────────────────────────────┐
-│ statSync() signature only │  spawn →  │ PRAGMA query_only = ON             │
-│ single-flight coalescing  │  stdin →  │ PRAGMA busy_timeout = 2000         │
-│ 8s timeout + cache fallback│  ← stdout │ rowid cursor query + JSON trimming │
-│ dispose() cleanup         │           │ exit                               │
-└───────────────────────────┘           └────────────────────────────────────┘
-```
+## 📊 Unified Usage Analytics &amp; Live View
 
-- No `worker_threads` (shares PID → still releases POSIX locks), no `immutable=1` (hides live WAL
-  writes), no `execFileSync` / `spawnSync` (would block Alma's event loop).
-- A guard in `src/sqlite-compat.mjs` blocks opening `chat_threads.db` from the host process
-  altogether; only the worker subprocess is allowed to open it.
-- If the subprocess times out or fails, the last good snapshot is kept and no uncaught error is
-  thrown.
+- **Every local source in one view**: Alma's `chat_threads.db` (main turns **and** background aux usage) plus Claude Code, Codex CLI, Antigravity, Gemini CLI, Pi Agent and any extra local folders.
+- **Live view &amp; herdr turn cards**: live tokens/sec, active generation state, true single-turn context water level (aligned with `/api/threads/:id/context-usage`, collapsed to one line at normal level and auto-expanded on yellow/red thresholds), plus native-style **per-turn 9-metric cards** (input, output, cache read, hit %, total tokens, TTFT, duration, avg/peak tok/s and cost) for Claude Code and Antigravity herdr chats.
+- **Active-context row jump**: the `↗` button opens `alma://thread/<id>` for Alma threads (via detached `open` on macOS, `context.ui.openExternal` elsewhere) or the working directory for CLI sessions; failures surface the real exit code/reason in a toast.
+- **Pricing priority**: `user override` → `Alma host pricing (capabilities.pricing)` → `online-synced cache (LiteLLM / models.dev)` → `built-in snapshot` → `fuzzy match`.
+- **ACP de-duplication**: dynamically skips records already covered by real, enabled local CLI sources.
 
-### 🎨 16 built-in themes
+---
 
-All themes are available through **both** Alma theme channels:
+## 🎨 16 Built-in Themes
 
-- `custom-themes` (Base46) — syntax highlighting, terminal ANSI, light/dark switching.
-- `plugin-themes` — 25 semantic slots (`background`, `card`, `popover`, `input`, `sidebar*`,
-  `chatUserBg`, `border`, `ring`, `muted`/`mutedForeground`, …) so light and dark both get real
-  multi-level surfaces.
+Every theme registers through **both** `custom-themes` (Base46) and `plugin-themes` (25 semantic slots), inherits host `square` corners and font settings, and passes an automated **WCAG 2.1 contrast gate** (body ≥ 7.0:1, semantic slots ≥ 4.5:1).
+
+<p align="center">
+  <img src="./assets/screenshots/themes-palette.png" alt="OhMyAlma 16 built-in themes real palette preview" width="100%" />
+  <br/>
+  <sub>Real colors read directly from <code>src/themes.mjs</code>: 6 Inkstone themes (square) + 10 Texzi Origami Glass themes (rounded)</sub>
+</p>
+
+<details>
+<summary>Expand full 16-theme color table &amp; panel palette spec</summary>
 
 | Theme | Type | Canvas | Sidebar | Card | Accent | Ribbon |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -200,15 +124,15 @@ All themes are available through **both** Alma theme channels:
 | **Texzi Mist White Light (素白微岚·浅色)** | light | ![](https://img.shields.io/badge/-ffffff-ffffff?style=flat-square) | ![](https://img.shields.io/badge/-f3f5f7-f3f5f7?style=flat-square) | ![](https://img.shields.io/badge/-f5f6f8-f5f6f8?style=flat-square) | ![](https://img.shields.io/badge/-394b61-394b61?style=flat-square) | ![](https://img.shields.io/badge/-d9d5d0-d9d5d0?style=flat-square) ![](https://img.shields.io/badge/-9eb0c5-9eb0c5?style=flat-square) ![](https://img.shields.io/badge/-c4cfd9-c4cfd9?style=flat-square) |
 | **Texzi Mist White Dark (素白微岚·深色)** | dark | ![](https://img.shields.io/badge/-14161a-14161a?style=flat-square) | ![](https://img.shields.io/badge/-121519-121519?style=flat-square) | ![](https://img.shields.io/badge/-1b1e24-1b1e24?style=flat-square) | ![](https://img.shields.io/badge/-b8cbe0-b8cbe0?style=flat-square) | ![](https://img.shields.io/badge/-c9cdd6-c9cdd6?style=flat-square) ![](https://img.shields.io/badge/-8ea4bd-8ea4bd?style=flat-square) ![](https://img.shields.io/badge/-b2c2d2-b2c2d2?style=flat-square) |
 
-- **Inkstone** (6 themes, square corners): Chinese traditional color palettes with a 10-level surface
-  hierarchy and the "vermilion marks, cyan acts" role split (red reserved for keywords/errors/tags,
-  interactive blue/cyan for buttons, focus, selection).
-- **Origami Glass** (10 themes, 5 palettes × Light/Dark, rounded corners): layered glass surfaces
-  with a signature 3-stop ribbon preview.
-- **WCAG 2.1 gate**: body text ≥ 7.0:1; muted text, primary buttons, inline code, syntax palette
-  and semantic slots ≥ 4.5:1 — enforced on every theme in `npm test`.
+- **Data palette**: 8-hue low-saturation categorical palette in OKLCH (`C=0.09`, 45° spacing; light `#904D49 / #AC7F49 / #626927 / #549A76 / #00717C / #5E8DBE / #675891 / #AE739A`, dark `#CA827C / #EABA83 / #969F5D / #8FD7B0 / #49A8B3 / #97C9FD / #9C8DCA / #ECAED7`; min Lab ΔE76 `25.07 / 26.01`). Semantic `--ok #065F46` stays distinct from categorical jade-green.
+- **Icons**: Lucide-style 24px-grid line glyphs (`stroke-width 2`, round caps); `assets/icon.svg` is a `currentColor` vector matching `TOOLBAR_ICON_SVG`, and `assets/icon.png` is a 512×512 transparent-background single-ink bitmap (`#4B8288`).
+- **Font scaling &amp; wide layout**: global font scale (`A-/A/A+`) lives in Settings → Appearance &amp; Language; wide panels lay out trend chart and rankings side by side.
 
-## Installation
+</details>
+
+---
+
+## 📦 Installation
 
 ### 1. From Alma Plugin Store (recommended)
 
@@ -218,35 +142,71 @@ Search for **OhMyAlma** in Alma's plugin marketplace and click *Install*.
 
 In Alma: *Plugins → Install from URL* and paste:
 
-```
+```text
 https://github.com/wahaha1024/OhMyAlma
 ```
 
-Alma downloads the repository and loads `main.ts` directly (bundled `bun` compiles it on the fly).
+Alma downloads the repository and loads `main.ts` directly via bundled `bun`.
 
 ### 3. Local development
 
 ```bash
 git clone https://github.com/wahaha1024/OhMyAlma.git
 cd OhMyAlma
-npm test          # offline test suite (no real data needed)
+npm test          # offline test suite (59 tests, no real data needed)
 npm run sync      # copy into ~/.config/alma/plugins/oh-my-alma and hot-reload Alma
 ```
 
-> `npm run sync` copies everything except `.git`, `.github`, `node_modules` and `tests`, then calls
-> `POST http://127.0.0.1:23001/api/plugins/refresh`.
+> `npm run sync` copies everything except `.git`, `.github`, `node_modules` and `tests`, then calls `POST http://127.0.0.1:23001/api/plugins/refresh`.
 
-## Commands
+---
+
+## 🛡 Architecture &amp; Security Details
+
+<details>
+<summary><b>Data sources</b></summary>
+
+| Source | What is read | Notes |
+| --- | --- | --- |
+| **Alma** | `usage_records`, `aux_usage_records`, `model_capabilities_cache`, `provider_models_cache`, `providers` | Read-only, isolated subprocess, `rowid` incremental cursor, 5-dimension token split, live `is_generating` water level |
+| **Claude Code** | Local JSONL transcripts | Configurable via `CLAUDE_CONFIG_DIR` |
+| **Codex CLI** | Local session logs | Configurable via `CODEX_HOME` |
+| **Antigravity** | Local SQLite usage stats | **Local read-only statistics only — no auth, no proxy, no network** |
+| **Gemini CLI** | Local session files | — |
+| **Pi Agent** | Local session files | — |
+| **Extra folders** | User-defined local directories | One path per line in settings |
+
+</details>
+
+<details>
+<summary><b>WAL-safe scanning architecture</b></summary>
+
+```text
+Alma host process (Node)                Isolated read-only subprocess (spawn)
+┌───────────────────────────┐           ┌────────────────────────────────────┐
+│ statSync() signature only │  spawn →  │ PRAGMA query_only = ON             │
+│ single-flight coalescing  │  stdin →  │ PRAGMA busy_timeout = 2000         │
+│ 8s timeout + cache fallback│  ← stdout │ rowid cursor query + JSON trimming │
+│ dispose() cleanup         │           │ exit                               │
+└───────────────────────────┘           └────────────────────────────────────┘
+```
+
+- No `worker_threads` (shares PID → still releases POSIX locks), no `immutable=1` (hides live WAL writes), no `execFileSync` / `spawnSync` (would block Alma's event loop).
+- A guard in `src/sqlite-compat.mjs` blocks opening `chat_threads.db` from the host process; only the worker subprocess is allowed.
+- On timeout or error, the last good snapshot is preserved with no uncaught exceptions.
+
+</details>
+
+<details>
+<summary><b>Commands &amp; settings highlights</b></summary>
 
 | Command ID | Title | What it does |
 | --- | --- | --- |
-| `oh-my-alma.openPanel` | Open / toggle usage panel | Opens the dashboard (Overview / Monitor / Breakdown / Live / Settings) |
+| `oh-my-alma.openPanel` | Open / toggle usage panel | Opens the dashboard (Overview / Monitor / Breakdown / Live / Functions / Settings) |
 | `oh-my-alma.refresh` | Refresh token data now | Full rescan of all enabled sources with a native progress indicator |
-| `oh-my-alma.copyTodaySummary` | Copy today's summary | Copies today's usage & cost summary (falls back to a selectable dialog if the panel is closed) |
+| `oh-my-alma.copyTodaySummary` | Copy today's summary | Copies today's usage &amp; cost summary (falls back to a selectable dialog if the panel is closed) |
 | `oh-my-alma.switchInkstoneTheme` | Quick-switch theme | Native QuickPick over all 16 themes, incremental sync of the chosen theme |
 | `oh-my-alma.syncInkstoneThemes` | Sync all 16 themes | Confirmation dialog, then safely merges all 16 themes into Alma's custom theme library |
-
-## Settings highlights
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -261,9 +221,12 @@ npm run sync      # copy into ~/.config/alma/plugins/oh-my-alma and hot-reload A
 | `claudeDir`, `codexDir`, `extraFolders` | `""` | Custom config dirs / extra local folders (one per line) |
 | `showBudgetStrip`, `dailyBudgetUsd`, `monthlyBudgetUsd` | `false`, `0`, `0` | Budget strip and daily / monthly alerts |
 
-## Permissions (minimal, 12 entries)
+</details>
 
-Every permission has a real call site; none is speculative.
+<details>
+<summary><b>Permissions (minimal, 12 entries)</b></summary>
+
+Every permission has a real call site. Not requested: `tools:register`, `clipboard:write`.
 
 | Permission | Used for |
 | --- | --- |
@@ -271,68 +234,45 @@ Every permission has a real call site; none is speculative.
 | `filesystem:read` | Reading local AI CLI transcripts and usage files |
 | `filesystem:write` | Writing plugin-local cache / state files |
 | `network:fetch` | Optional online pricing sync (LiteLLM / models.dev); never uploads data |
-| `network:localhost` | Talking to Alma's local API (`127.0.0.1:23001`) for theme sync, native thread context-usage calibration, and read-only herdr workspace/turn metadata |
+| `network:localhost` | Talking to Alma's local API (`127.0.0.1:23001`) for theme sync, context-usage calibration, and read-only herdr metadata |
 | `settings:read` | Reading Alma settings and plugin configuration |
 | `settings:write` | Updating plugin configuration from the panel |
 | `chat:read` | Reading the active thread for the context-water status bar |
 | `chat:write` | Creating a diagnostic thread when cost anomalies are detected |
-| `system:openExternal` | Opening system URLs / folders on non-macOS platforms (macOS uses the `process:spawn` `open` path) |
+| `system:openExternal` | Opening system URLs / folders on non-macOS platforms (macOS uses `process:spawn` `open`) |
 | `ui:webview` | Rendering the plugin panel UI |
-| `process:spawn` | Spawning the isolated read-only subprocess that queries `chat_threads.db` |
+| `process:spawn` | Spawning the isolated read-only `chat_threads.db` reader and patrol script |
 
-Not requested: `tools:register`, `clipboard:write`.
+</details>
 
-## Privacy & safety
+<details>
+<summary><b>Privacy, safety &amp; measured performance</b></summary>
 
-- **All data stays on your machine.** No telemetry, no analytics, no remote upload.
-- **No API keys or credential columns are read.** Only usage/token/cost rows and non-sensitive
-  model metadata are queried.
-- **No Antigravity auth or reverse proxy.** Antigravity support is purely local read-only usage
-  statistics.
-- **No SSH remote collection.** OpenCode usage is counted through Alma's `opencode-acp` bridge
-  records rather than reading a separate local database.
-
-## Performance (measured)
-
-Measured locally on macOS 15.8 (x86_64) / Node 26.15.1. Your numbers scale with database
-and transcript size — the point is that nothing blocks Alma's event loop.
+- **All data stays local.** No telemetry, no analytics, no remote upload.
+- **No API keys or credential columns are read.** Only usage/token/cost rows and non-sensitive model metadata.
+- **No Antigravity auth or reverse proxy.** Local read-only statistics only.
+- **No SSH remote collection.** OpenCode usage is counted through Alma's `opencode-acp` bridge records.
 
 | Scenario | Result |
 | --- | --- |
-| Full scan of a real 26 MB `chat_threads.db` (23 main + 1,426 aux usage rows, including the isolated subprocess spawn) | **176 ms** |
-| Incremental refresh, DB unchanged (host-side `statSync` signature only — no subprocess) | **0.2 ms** |
-| Offline test suite — 39 tests with temporary SQLite fixtures, herdr turn parsing, the WCAG gate and icon/palette consistency gates | **~1.9 s** |
-| Single-file bundle — `bun build main.ts` (15 modules) | **~251 KB**, ~17 ms |
+| Full scan of a real 26 MB `chat_threads.db` (23 main + 1,426 aux rows, incl. subprocess spawn) | **176 ms** |
+| Incremental refresh, DB unchanged (host-side `statSync` signature only) | **0.2 ms** |
+| Offline test suite (v1.2.0: **59 tests**, SQLite fixtures, watchdog, herdr parsing &amp; WCAG gate) | **~2.1 s** |
+| Single-file bundle — `bun build main.ts` (v1.2.0) | **~320 KB** |
 | WCAG 2.1 audit — all 16 themes × 25 semantic slots | ~2.5 ms |
 
-## Development & testing
+> Scan timings measured on macOS 15.8 (x86_64) / Node 26.15.1; test &amp; bundle figures match the v1.2.0 release run.
 
-```bash
-npm test
-```
-
-The offline suite (Node built-in test runner + temporary SQLite fixtures) covers:
-
-- Manifest schema, minimal permission list, theme derivation drift, 25 semantic slots.
-- WCAG 2.1 contrast gate for all 16 themes.
-- WAL/SHM non-split regression, PID isolation (`workerPid !== hostPid`), concurrent `force: true`
-  single-flight, timeout / failure fallback and `dispose()` cleanup.
-- Pricing resolution order, incremental cursors, ACP de-duplication, true single-turn context water level, and herdr per-turn 9-metric parsing (Claude Code `message.id` last-wins dedupe & Antigravity `step_index` monotonic filtering).
-- Release gates: version consistency (`manifest.json` / `package.json` / `CHANGELOG.md`), required
-  metadata fields, no legacy brand assets, no private absolute paths.
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for project layout, hard rules and how to add themes.
-
-## Credits & license
-
-- **Origami Glass** palettes adapted from [AiurArtanis/texzi-origami-orca](https://github.com/AiurArtanis/texzi-origami-orca)
-  (MIT, Copyright (c) 2026 AiurArtanis (Texzi)), whose design system lives in
-  [AiurArtanis/texzi](https://github.com/AiurArtanis/texzi).
-- **Inkstone** hierarchy inspired by [Konata9/inkstone](https://github.com/Konata9/inkstone) (MIT).
-- Full third-party notices: [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).
-- OhMyAlma itself is released under the [MIT License](./LICENSE), Copyright (c) 2026 wahaha1024.
+</details>
 
 ---
+
+## Credits &amp; License
+
+- **Origami Glass** palettes adapted from [AiurArtanis/texzi-origami-orca](https://github.com/AiurArtanis/texzi-origami-orca) (MIT, Copyright (c) 2026 AiurArtanis (Texzi)), whose design system lives in [AiurArtanis/texzi](https://github.com/AiurArtanis/texzi).
+- **Inkstone** hierarchy inspired by [Konata9/inkstone](https://github.com/Konata9/inkstone) (MIT).
+- Full third-party notices: [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md). Project layout &amp; guidelines: [CONTRIBUTING.md](./CONTRIBUTING.md).
+- OhMyAlma itself is released under the [MIT License](./LICENSE), Copyright (c) 2026 wahaha1024.
 
 <p align="center"><sub>Made with care for the Alma community · If OhMyAlma saves you a surprise bill, a ⭐ helps others find it.</sub></p>
 
