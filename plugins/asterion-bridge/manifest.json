@@ -1,0 +1,16 @@
+{
+  "id": "asterion-bridge",
+  "name": "Asterion Bridge",
+  "description": "在 iPhone 上用 T3 Code 或 Orca 续聊 Alma 对话。仅支持 Apple Silicon 和 macOS 15+，首次启动按需下载运行组件。",
+  "version": "1.2.0",
+  "author": "Asterion",
+  "homepage": "https://zkevindev.github.io/asterion/",
+  "repository": "https://github.com/zkevindev/asterion",
+  "license": "MIT",
+  "keywords": ["mobile", "iphone", "t3-code", "orca", "acp", "手机", "局域网"],
+  "main": "main.mjs",
+  "engines": { "alma": ">=0.4.3186" },
+  "type": ["ui", "tool"],
+  "permissions": ["tools:register", "ui:webview", "process:spawn", "filesystem:read", "filesystem:write", "filesystem:delete", "network:localhost", "network:fetch", "chat:read", "chat:write"],
+  "activationEvents": ["onStartup"]
+}

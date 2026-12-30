@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#20232b,#eeeef2);--sub:light-dark(#636773,#acafbc);--rule:light-dark(#dedfe6,#41434d);--accent:light-dark(#4744b5,#b7b4ff);--green:light-dark(#127551,#75d5ad)}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 18px;color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,sans-serif}
+h1,h2,p{margin:0}
+h1{font-size:22px;letter-spacing:-.6px;margin:3px 0}
+header{padding-bottom:20px}
+small{font-size:10px;letter-spacing:1.5px;font-weight:700;color:var(--accent)}
+p,footer{color:var(--sub)}
+section{border-top:1px solid var(--rule);padding:19px 0}
+.title,nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.title{justify-content:space-between}
+h2{font-size:16px;font-weight:600}
+.state{color:var(--sub);font-size:12px}
+.state:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:currentColor}
+.live{color:var(--green)}
+code{color:var(--sub);display:block;font:12px/1.7 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+section p{margin-top:8px}
+.devices:not(:empty){margin-top:10px;font-size:13px;font-weight:500;white-space:pre-line;font-variant-numeric:tabular-nums}
+nav{margin-top:14px}
+button{font:inherit;font-weight:500;cursor:pointer;color:var(--ink);padding:6px 12px;border:1px solid var(--rule);border-radius:8px;background:transparent}
+button:first-child{background:var(--accent);border-color:transparent;color:light-dark(white,#202037)}
+button:hover{filter:brightness(1.14)}
+button:disabled{opacity:.6;cursor:default}
+.error{color:light-dark(#a3321b,#ffa891)}
+.error:empty{display:none}
+footer{padding-top:16px;border-top:1px solid var(--rule);font-size:12px}
+</style>
+</head>
+<body>
+<header><small>ASTERION BRIDGE</small><h1>手机连接</h1>
+<label><input id="mirror" type="checkbox"> 自动同步 Alma 对话</label>
+<p>开启后，普通对话的标题与文本会复制到两端的聊天列表。关闭后已复制的记录仍保留。</p></header>
+<section id="setup" hidden><h2>Bridge 运行组件</h2><p role="status"></p>
+<p id="unsigned" hidden>v1.2.0 未使用 Apple Developer ID 签名，未经 Apple 公证。Gatekeeper 可能阻止运行。如遇拦截，请保留系统安全设置并从源码构建。</p></section>
+<main></main>
+<footer>同一手机可有多条配对记录。连接数按 TCP 统计，切到后台后可能断开。已配对客户端可查看普通对话，请只允许可信设备接入。</footer>
+<script>
+const main = document.querySelector('main')
+const clients = [
+ ['t3','T3 Code','选此主机的 Asterion 项目，点 Alma 对话续聊。新建时选 Asterion。首次下载约 164 MB。'],
+ ['orca','Orca','在 Asterion 工作区打开 Alma 对话。新建选 OpenCode 聊天，由 Bridge 接入 Alma。手机仍有终端权限。首次下载约 407 MB。']
+]
+for (const [id,title,description] of clients) {
+ const row = document.createElement('section')
+ row.id=id
+ row.innerHTML='<div class="title"><h2></h2><span class="state" role="status">正在连接</span></div><code></code><div class="devices"></div><p></p><p class="error" role="alert"></p><nav></nav>'
+ row.querySelector('h2').textContent=title
+ row.querySelector('p').textContent=description
+ main.append(row)
+}
+const labels={starting:'正在启动',on:'运行中',pairing:'正在生成',stopping:'正在停止',off:'已停止'}
+function send(action,id){ window.alma.postMessage({action,id}) }
+const toggle=document.getElementById('mirror')
+toggle.onchange=()=>window.alma.postMessage({action:'sync',enabled:toggle.checked})
+window.alma.onMessage(({services,autoSync,setup={}})=>{
+ toggle.checked=!!autoSync
+ if(!services)return
+ const notice=document.getElementById('setup')
+ notice.hidden=!setup.error && !setup.needsDownload
+ document.getElementById('unsigned').hidden=setup.version!=='1.2.0'
+ notice.querySelector('p').textContent=setup.error || (setup.needsDownload ?
+   '点「下载并启动」将从 GitHub Releases 下载 Bridge v'+setup.version+'（约 '+(setup.bytes/1e6).toFixed(1)+' MB）。校验通过后启动所选服务。两个服务共用这份组件。' : '')
+ for(const [id] of clients){
+  const row=document.getElementById(id)
+  const {phase,address,error,progress,presence}=services[id]
+  const state=row.querySelector('.state')
+  state.textContent=phase==='installing'?progress:labels[phase]
+  if(phase==='on' && autoSync){
+    const m=services[id].mirror
+    state.textContent+=m==='retry'?' · 同步重试中':m==='ready'?' · 同步已开启':' · 同步中'
+  }
+  state.classList.toggle('live',phase==='on')
+  row.querySelector('code').textContent=address
+  row.querySelector('.error').textContent=error
+  const summary=row.querySelector('.devices')
+  if(presence){
+    const {records,connections,lastSeen}=presence
+    const recent=lastSeen ? new Date(lastSeen).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : ''
+    summary.textContent=(records==null?'配对记录未知':records?'已配对 · '+records+' 条记录':'尚未配对')+
+      '   /   '+(connections==null?'连接数未知':connections?'当前连接 '+connections:'暂无连接')+(recent?'\n最近活动 '+recent:'')
+  }else summary.textContent=address?'正在查询配对记录…':''
+  const nav=row.querySelector('nav')
+  nav.replaceChildren()
+  function button(text,action,disabled=false){
+   const b=document.createElement('button')
+   b.textContent=text
+   b.disabled=disabled
+   b.onclick=()=>send(action,id)
+   nav.append(b)
+  }
+  if(phase==='off' && setup.needsDownload) button('下载并启动','install-start')
+  else if(phase==='off') button('启动服务','start',!!setup.error)
+  else {
+   if(address) button(phase==='pairing'?'生成中…':'显示配对码','pair',phase!=='on')
+   button(phase==='installing'?'取消安装':'停止','stop',phase==='stopping')
+  }
+ }
+})
+send('status')
+</script>
+</body></html>
