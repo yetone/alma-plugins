@@ -1,0 +1,148 @@
+<style>
+:root{--mist:12px;--fill:68%;--radius:16px;--rim:22%;--pr-bg:var(--alma-background,#10121a);--pr-card:var(--alma-card,#171d31)}
+body{background:radial-gradient(ellipse at 9% 7%,#3b8ffa28,transparent 54%),radial-gradient(ellipse at 94% 72%,#8363ea20,transparent 55%),var(--pr-bg);background-attachment:fixed}
+body>header+div,#stage .glass,.pr-controls,footer{
+  border-radius:var(--radius)!important;
+  border:1px solid color-mix(in srgb,#9cb9f2 var(--rim),transparent)!important;
+  background:color-mix(in srgb,var(--pr-card) var(--fill),transparent);
+  backdrop-filter:blur(var(--mist)) saturate(120%);
+  box-shadow:0 7px 26px #1013380c,inset 0 1px #ffffff12
+}
+#stage .glass{background:color-mix(in srgb,#0a1430 var(--fill),transparent);text-shadow:0 1px 4px #000}
+#stage :is(video,img){filter:blur(var(--previewBlur,0px))}
+.pr-controls{padding:12px;margin:12px 0}
+.pr-controls summary{cursor:pointer;font-weight:600}
+.pr-controls summary small{font-weight:400;float:right}
+.pr-controls small{display:block}
+.pr-controls .row{flex-wrap:wrap}
+.pr-controls .row input{min-width:55px}
+.pr-controls .row output{width:43px}
+.pr-controls button{font-size:12px}
+#colorApply{background:#92baff;color:#09172d;font-weight:600}
+footer{padding:9px;flex-wrap:wrap;background:color-mix(in srgb,var(--pr-bg) max(80%,var(--fill)),transparent)}
+footer button{white-space:nowrap}
+@media(max-width:310px){body{padding:9px}.pr-controls summary small{float:none}}
+#pr-demo{display:grid;grid-template-columns:1fr 3.8fr 1.45fr;gap:var(--paneGap,6px);padding:var(--paneOuter,9px);margin:10px 0;height:165px;background:radial-gradient(ellipse at 62% 74%,#e390cc,transparent 55%),linear-gradient(140deg,#7d899b 18%,#5f54a6 48%,#273754 84%);border-radius:10px;color:white;overflow:hidden}
+#pr-demo>div{min-width:0;overflow:hidden;border-radius:var(--paneCurve,12px);border:1px solid #dddfff2b;padding:9px 5px;display:flex;flex-direction:column;gap:7px;background:#111326d9;backdrop-filter:blur(var(--mist));font-size:10px;white-space:nowrap}
+#pr-demo>div:nth-child(2){background:#17183570}
+#pr-demo>div:last-child{background:#2b31499c}
+#pr-demo i{display:block;height:4px;border-radius:4px;background:#eaeeff70}
+#pr-demo i:nth-child(odd){width:72%}
+#pr-demo b{align-self:flex-end;width:56%;height:14px;border-radius:10px;background:#181c4077}
+#pr-demo em{height:22px;margin-top:auto;border-radius:5px;background:#1d2148aa;border:1px solid #ced2ff44}
+#pr-demo>div[hidden]{display:none}
+</style>
+<details class="pr-controls" open>
+ <summary>三栏布局 <small>原生与装饰</small></summary>
+ <div style="margin:12px 0;border-bottom:1px solid #8197bb44;padding-bottom:12px">
+ <label class="row">原生左栏<input type="range" min="220" max="480" step="1" disabled id="nativeWidth"><output id="nativeValue">—</output></label>
+ <small>松开后调整 Alma 会话栏，聊天区随之伸缩。右栏仍用原生分隔线拖动。</small>
+ <div class="row"><button id="nativeRead">读取栏宽</button><button id="nativeAlign">校准装饰</button><button disabled id="nativeUndo">还原左栏</button></div>
+ <small role="status" id="nativeInfo">正在读取 Alma 布局…</small>
+ </div>
+ <div id="pr-demo" role="img" aria-label="左侧会话、中间聊天、右侧文件三栏布局示意">
+  <div>会话<i></i><i></i><i></i><i></i><i></i><em></em></div>
+  <div>聊天<b></b><i></i><i></i><i></i><em></em></div>
+  <div>文件<i></i><i></i><i></i><i></i></div>
+ </div>
+ <label class="row" style="justify-content:flex-start"><input type="checkbox" id="paneEnabled" style="min-width:16px;flex:none">启用整窗分栏装饰</label><strong style="font-size:12px;color:#829fe7" id="paneStatus">正在读取分栏状态…</strong>
+ <small>以下滑块只调整装饰，调节后自动开启。校准按已保存的栏宽估算边框，折叠时可将对应装饰宽度设为 0。</small>
+ <div id="pr-layout"></div>
+ <button id="layoutReset">重置装饰</button>
+</details>
+<details class="pr-controls" open>
+ <summary>主题着色 <small>应用到 Alma</small></summary>
+ <div id="pr-surfaces"></div>
+ <small>调整蓝色混合比例。气泡仅影响自己发送的消息。浅色主题只调整气泡与输入区，输入区与次级背景共用颜色。其余三项仅作用于深色主题。</small>
+ <div class="row"><button id="colorReset">默认值</button><button id="colorApply">仅应用配色</button></div>
+ <small>保留当前壁纸、播放状态和明暗模式。</small>
+</details>
+<details class="pr-controls">
+ <summary>工作台玻璃 <small>仅此面板 · 自动保存</small></summary>
+ <div id="pr-glass"></div>
+ <button id="glassReset">恢复玻璃默认值</button>
+</details>
+<script>
+function setupPrismGlass($,post,say){
+ const surfaceDefs=[['depth','气泡',50],['entry','输入区',0],['side','侧栏',0],['card','卡片与弹窗',0],['edge','边框',0]]
+ const glassDefs=[['fill','底色不透明度',68,42,95],['mist','磨砂模糊',12,0,28,'px'],['radius','圆角',16,0,28,'px'],['rim','描边强度',22,0,65]]
+ const collect=defs=>Object.fromEntries(defs.map(([id])=>[id,Number($(id).value)]))
+ const layoutDefs=[['paneGap','栏间距',6,0,20,'px'],['paneOuter','外边距',9,0,24,'px'],['paneCurve','分栏圆角',12,0,28,'px'],['paneLeft','左栏装饰',245,0,800,'px'],['paneRight','右栏装饰',415,0,800,'px']]
+ let timer
+ function drawLayout(){
+   const demo=$('pr-demo'),left=Number($('paneLeft').value),right=Number($('paneRight').value)
+   demo.children[0].hidden=!left;demo.children[2].hidden=!right
+   demo.style.gridTemplateColumns=[left,2000-left-right,right].filter(Boolean).map(w=>'minmax(0,'+w+'fr)').join(' ')
+ }
+ function saveGlass(){
+   $('paneStatus').textContent=$('paneEnabled').checked?'正在同步分栏…':'仅预览 · 整窗装饰已关闭'
+   drawLayout()
+   clearTimeout(timer)
+   timer=setTimeout(()=>post({type:'glassSave',glass:{...collect([...glassDefs,...layoutDefs]),paneEnabled:$('paneEnabled').checked}}),100)
+ }
+ function make(container,defs,isGlass){
+   for(const [id,title,,min=0,max=100,unit='%'] of defs){
+     const row=document.createElement('label'),slider=document.createElement('input'),out=document.createElement('output')
+     row.className='row';slider.type='range';slider.min=min;slider.max=max;slider.id=id
+     row.append(title,slider,out);$(container).append(row)
+     slider.oninput=()=>{
+       out.value=slider.value+unit
+       if(isGlass){
+         if(defs===layoutDefs)$('paneEnabled').checked=true
+         document.documentElement.style.setProperty('--'+id,slider.value+unit)
+         saveGlass()
+       }
+     }
+   }
+   return (values={},save=false)=>{
+     for(const [id,,defaultValue,,,unit='%'] of defs){
+       const slider=$(id)
+       slider.value=values[id]??defaultValue
+       slider.nextElementSibling.value=slider.value+unit
+       if(isGlass)document.documentElement.style.setProperty('--'+id,slider.value+unit)
+     }
+     if(save)$(defs[0][0]).oninput()
+   }
+ }
+ const initColors=make('pr-surfaces',surfaceDefs,false),initGlass=make('pr-glass',glassDefs,true)
+ const initLayout=make('pr-layout',layoutDefs,true)
+ initColors();initGlass();initLayout();drawLayout()
+ $('paneEnabled').onchange=saveGlass
+ $('layoutReset').onclick=()=>{ initLayout({},true) }
+ $('colorReset').onclick=()=>{initColors();say('点击「仅应用配色」保存默认颜色')}
+ $('glassReset').onclick=()=>initGlass({},true)
+ $('colorApply').onclick=()=>{say('正在更新配色…');post({type:'colorsOnly',surfaces:collect(surfaceDefs)})}
+ const field=$('nativeWidth'),info=$('nativeInfo')
+ function request(op){
+   for(const key of ['nativeWidth','nativeAlign','nativeUndo','nativeRead'])$(key).disabled=true
+   info.textContent='正在读取布局…'
+   post({type:'nativePanel',op,width:field.valueAsNumber})
+ }
+ field.oninput=()=>$('nativeValue').value=field.value+'px'
+ field.onchange=()=>request('set')
+ $('nativeRead').onclick=()=>request('read')
+ $('nativeUndo').onclick=()=>request('undo')
+ $('nativeAlign').onclick=()=>request('align')
+ function native(m){
+   $('nativeRead').disabled=false
+   if(m.kind==='nativeError'){info.textContent=m.text;return}
+   field.disabled=m.left==null
+   $('nativeUndo').disabled=!m.undo||field.disabled
+   $('nativeAlign').disabled=m.left==null&&m.right==null
+   if(m.left!=null)field.value=m.left
+   $('nativeValue').value=m.left==null?'—':Math.round(m.left)+'px'
+   info.textContent='已保存 · 左 '+(m.left==null?'未知':Math.round(m.left)+' px')+' / 右 '+(m.right==null?'未知':Math.round(m.right)+' px')
+   if(m.op==='align'||(m.op!=='read'&&$('paneEnabled').checked&&Number($('paneLeft').value)>0)){
+     const inset=Number($('paneOuter').value)+Number($('paneGap').value)/2
+     for(const [key,n] of [['paneLeft',m.left],['paneRight',m.op==='align'?m.right:null]]){
+       if(n==null)continue
+       $(key).value=Math.round(n+8-inset)
+       $(key).nextElementSibling.value=$(key).value+'px'
+     }
+     if(m.op==='align')$('paneEnabled').checked=true
+     saveGlass()
+   }
+ }
+ return {native,surfaces:()=>collect(surfaceDefs),load:m=>{initColors(m.surfaces);initGlass(m.glass);initLayout(m.glass);$('paneEnabled').checked=m.glass?.paneEnabled===true;drawLayout()}}
+}
+</script>

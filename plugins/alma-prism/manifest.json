@@ -1,0 +1,80 @@
+{
+  "id": "alma-prism",
+  "name": "Alma Prism · 棱镜",
+  "version": "3.0.0-beta.9",
+  "description": "Windows · 本地图片、MP4 动态覆盖层、分区强度与清晰阅读 / Local wallpapers and video overlay",
+  "author": "SsiTuT",
+  "main": "main.js",
+  "type": [
+    "ui",
+    "theme"
+  ],
+  "engines": {
+    "alma": ">=0.4.0 <0.5.0"
+  },
+  "permissions": [
+    "settings:read",
+    "settings:write",
+    "filesystem:read",
+    "filesystem:write",
+    "filesystem:delete",
+    "network:localhost",
+    "ui:webview",
+    "process:spawn"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "zones",
+        "title": "读取分区壁纸强度"
+      },
+      {
+        "id": "reading",
+        "title": "切换清晰阅读模式"
+      },
+      {
+        "id": "panes",
+        "title": "切换分栏装饰"
+      },
+      {
+        "id": "open",
+        "title": "棱镜工作台"
+      },
+      {
+        "id": "apply",
+        "title": "应用棱镜双主题"
+      },
+      {
+        "id": "restore",
+        "title": "还原原有外观"
+      },
+      {
+        "id": "check",
+        "title": "检查棱镜"
+      },
+      {
+        "id": "stopLayer",
+        "title": "停止棱镜动态层"
+      },
+      {
+        "id": "layerState",
+        "title": "动态层状态"
+      },
+      {
+        "id": "startLayer",
+        "title": "启动棱镜动态层"
+      }
+    ]
+  },
+  "license": "MIT",
+  "repository": "https://github.com/SsiTuT/Alma-wallpaper",
+  "keywords": [
+    "windows",
+    "wallpaper",
+    "theme"
+  ],
+  "icon": "icon.svg"
+}

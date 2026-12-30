@@ -154,6 +154,31 @@
             "downloads": 0,
             "rating": 0,
             "featured": false
+        },
+        {
+            "id": "alma-prism",
+            "name": "Alma Prism · 棱镜",
+            "version": "3.0.0-beta.9",
+            "description": "Windows · 本地图片、MP4 动态覆盖层、分区强度与清晰阅读 / Local wallpapers and video overlay",
+            "author": {
+                "name": "SsiTuT",
+                "url": "https://github.com/SsiTuT"
+            },
+            "homepage": "https://github.com/SsiTuT/Alma-wallpaper",
+            "type": [
+                "ui",
+                "theme"
+            ],
+            "tags": [
+                "windows",
+                "wallpaper",
+                "theme"
+            ],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/alma-prism",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
         }
     ]
 }
