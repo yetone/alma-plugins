@@ -1,0 +1,76 @@
+{
+  "id": "freehand-provider",
+  "name": "Freehand Agent",
+  "version": "1.3.1",
+  "license": "MIT",
+  "keywords": [
+    "freehand",
+    "agent",
+    "cli",
+    "bridge"
+  ],
+  "description": "Bring Freehand into Alma's model providers with a handoff button that passes your current conversation context and workspace to a dedicated Freehand chat.",
+  "author": "a1121611810",
+  "repository": "https://github.com/a1121611810/alma-freehand-provider",
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": [
+    "provider",
+    "ui"
+  ],
+  "permissions": [
+    "providers:manage",
+    "process:spawn",
+    "chat:read"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "providers": [
+      {
+        "id": "freehand",
+        "name": "Freehand",
+        "authType": "none"
+      }
+    ],
+    "configuration": {
+      "title": "Freehand",
+      "properties": {
+        "freehandPath": {
+          "type": "string",
+          "default": "freehand",
+          "description": "Freehand command or absolute path (resolved from PATH by default)."
+        },
+        "model": {
+          "type": "string",
+          "default": "",
+          "description": "Model passed to freehand --model; leave empty to use Freehand's own default model."
+        },
+        "cwd": {
+          "type": "string",
+          "default": "",
+          "description": "Fallback working directory; leave empty for the user home directory."
+        },
+        "timeoutMs": {
+          "type": "number",
+          "default": 600000,
+          "minimum": 10000,
+          "description": "Timeout per Freehand run in milliseconds."
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "zh",
+            "en"
+          ],
+          "default": "auto",
+          "description": "Plugin UI language: auto follows Alma's language (Chinese when zh, English otherwise)."
+        }
+      }
+    }
+  }
+}
