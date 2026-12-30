@@ -83,32 +83,49 @@ Alma 跑 AI Agent 很顺手，但想知道「今天烧了多少 Token、速度�
 
 ### 🛰 定时巡检（room-watchdog）
 
-「功能」页下方还接管了零 Token 的房间定时巡检，由独立插件 `~/.config/alma/plugins/room-watchdog/`
-承担（不调用 LLM；该独立插件只申请 4 项权限 `process:spawn` / `filesystem:read` /
-`filesystem:write` / `network:localhost`，OhMyAlma 本体仍为 12 项）。
+「功能」页下方接管零 Token 的房间定时巡检，已并入 OhMyAlma 主插件（不调用 LLM，`manifest.json`
+仍为 12 项权限，复用既有 `process:spawn` / `filesystem:read/write` / `network:localhost`）。脚本
+`room-watchdog.py` 随仓库发布，按 `context.extensionPath` 解析（`bun build` 后 `import.meta.url`
+会指向 `plugin-cache/`，所以不用它），不再有独立的 room-watchdog 插件目录。
 
-- **运行方式**：插件 `main.ts` 用递归 `setTimeout`（默认间隔 120 秒、启动后 15 秒先跑一次，间隔可在面板设置）每轮 spawn 现有脚本
-  `~/.config/alma/scripts/room-watchdog.py`（缺失时回退插件内置副本），不改 Python 业务逻辑。脚本
-  路径走 `context.extensionPath`（不用 `import.meta.url`，`bun build` 后它指向 `plugin-cache/`），
-  `python3` 按 `ROOM_WATCHDOG_PYTHON` → `/usr/bin/python3`、`/opt/homebrew/bin/python3`、
-  `/usr/local/bin/python3`、`~/.local/bin/python3` → `python3` 兜底；单轮 90 秒超时（先 `SIGTERM`，
-  3 秒后 `SIGKILL`），spawn 报错会释放运行锁，不会卡死后续周期。
+- **运行方式**：`src/watchdog.mjs` 用递归 `setTimeout`（默认间隔 120 秒、启动后 15 秒先跑一次，间隔
+  可在面板设置）每轮 spawn `room-watchdog.py`；`python3` 按 `ROOM_WATCHDOG_PYTHON` →
+  `/usr/bin/python3`、`/opt/homebrew/bin/python3`、`/usr/local/bin/python3`、
+  `~/.local/bin/python3` → `python3` 兜底；单轮 90 秒超时（先 `SIGTERM`，3 秒后 `SIGKILL`），spawn
+  报错会释放运行锁，不会卡死后续周期。脚本去掉了所有本机硬编码，全部由环境变量注入：
+  `WATCHDOG_SCOPE_ROOTS`（`:` 分隔的绝对路径；为空时不做 scope 过滤并打一条 `warn` 日志）、
+  `WATCHDOG_ROOM_IDS`（逗号分隔；为空时遍历 `GET /api/rooms` 的全部群聊房间）、`WATCHDOG_ALMA_API`、
+  `WATCHDOG_NATIVE_LOG`（非 macOS 跳过）、`WATCHDOG_ALMA_DB`，`alma` 二进制用
+  `shutil.which("alma")` 兜底 `~/.local/bin/alma`。
+- **房间筛选**：群聊白名单为 `mode === "group" && members.length >= 2`，私聊 / 空成员 / 未知 `mode`
+  一律跳过并记日志 `skip non-group room <id> (mode=..., members=n)`。`WATCHDOG_ROOM_IDS` 非空时选中项
+  也要过一遍白名单；若选中的房间全被过滤掉（例如旧配置残留私聊 ID），会打
+  `warn: all selected rooms skipped (non-group): ...` 并写入本轮快照（退出码仍为 0，不静默）；`/api/rooms`
+  拉取失败且无选中项时记 error 并 `exit 1`，有选中项则 warn 后按选中项继续。
 - **共享契约**：每轮写状态快照 `~/.config/alma/room-watchdog-plugin-state.json`（`cycles` /
-  `lastRunAt` / `lastExitCode` / `lastDurationMs` / `lastError` / `launchAgentActive`）与一行日志
-  `~/.config/alma/logs/room-watchdog-plugin.log`；提供 `room-watchdog.status` / `run-now` /
-  `pause` / `resume` 命令，启停走 `POST /api/plugins/room-watchdog/enable|disable`。
+  `lastRunAt` / `lastExitCode` / `lastDurationMs` / `lastError` / `launchAgentActive` / `config` /
+  `targetRooms`）与日志 `~/.config/alma/logs/room-watchdog-plugin.log`（脚本自身日志在
+  `~/.config/alma/logs/room-watchdog.log`）。脚本收尾向 stdout 打印一行
+  `WATCHDOG_RESULT {"rooms":{"mode":"all|selected","count":N,"targets":[...],"skipped":[...]}}`，主插件解析后
+  把本轮筛选结果写进快照 `targetRooms: {mode, count, targets, skipped} | null`（`targets`/`skipped`
+  截断到 50 条；未跑过一轮 / 无该行 / JSON 损坏时为 `null`，解析失败只记 warn 不改退出码），方便直接
+  复核 `rooms: []` 时遍历到哪些群聊房间。RPC：`watchdog.status` / `toggle` / `runNow` / `saveConfig` /
+  `openLog` / `rooms`（`watchdog.rooms` 只返回群聊房间并带 `memberCount`）。
 - **面板区块**：功能页下方是一张扁平卡片：五态徽标（运行中 / 已暂停 / 已停用 / 未安装 / 异常）、启用
   开关、「立即巡检」按钮、上次运行/耗时/退出码/周期数元信息、最近日志（带「打开日志」链接）；若旧
   macOS LaunchAgent 的 plist（`~/Library/LaunchAgents/com.alma.room-watchdog.plist`）仍在磁盘上，
-  则显示「旧 LaunchAgent 仍在」warn 徽标与提示行（插件未上报该字段时由桥接侧自行探测 plist），避免
-  下次登录后与插件重复巡检。切到该 Tab 时加载状态，离开即停止轮询。
-- **巡检设置**：卡片「立即巡检」左侧的齿轮按钮打开设置弹窗，含 4 个字段——巡检间隔（秒，30–3600）、
-  静默判定阈值（分钟，1–1440）、唤醒冷却（分钟，0–1440）、每批最多唤醒（1–10）——以及巡检房间
-  （默认只读显示当前 `roomId`，点「高级」才展开手填，校验 `^[A-Za-z0-9_-]{6,64}$`）。配置落盘到
-  `~/.config/alma/room-watchdog-config.json`，取值优先级为 **配置文件 > 环境变量 > 默认值**（因此
-  `ROOM_WATCHDOG_INTERVAL_MS` 不会盖掉面板设置）；越界或非法值在面板行内红字提示并禁用保存，插件侧
-  同样直接拒绝不落盘；写盘用 `.tmp-<pid>-<ts>` + rename 原子替换。保存后插件立即按新间隔重排定时器，
-  **无需重启 Alma**，正在运行的子进程不会被 kill，新配置下一轮生效。
+  则显示「旧 LaunchAgent 仍在」warn 徽标与提示行，避免下次登录后重复巡检。切到该 Tab 时加载状态，离开
+  即停止轮询。
+- **巡检设置**：卡片「立即巡检」左侧的齿轮按钮打开设置弹窗，含 4 个数值字段——巡检间隔（秒，30–3600）、
+  静默判定阈值（分钟，1–1440）、唤醒冷却（分钟，0–1440）、每批最多唤醒（1–10）——以及巡检房间多选
+  列表：默认勾选「全部房间（默认）」（`rooms: []`，自动巡检所有群聊房间），取消后从 `watchdog.rooms`
+  拉取群聊房间列表多选（整行可点、显示成员数与「已暂停」标签，带「全选 / 清空」），至少选择一个否则
+  保存被禁用；另有「巡检范围」多行文本域（每行一个绝对路径，写入 `scopeRoots`，留空则脚本按不过滤
+  处理并打 warn）。配置落盘到 `~/.config/alma/room-watchdog-config.json`，schema 为
+  `{enabled, intervalSec, silenceSec, cooldownSec, maxWakes, scopeRoots, rooms}`，取值优先级为
+  **配置文件 > 环境变量 > 默认值**；越界或非法值在面板行内红字提示并禁用保存，主插件侧同样直接拒绝
+  不落盘；写盘用 `.tmp-<pid>-<ts>` + rename 原子替换。保存后立即按新间隔重排定时器，**无需重启
+  Alma**，正在运行的子进程不会被 kill，新配置下一轮生效。
 
 ### 🧱 WAL 安全扫描架构
 

@@ -31,15 +31,20 @@ import {
   toPanelThemeItem,
 } from '../src/themes.mjs';
 import {
+  buildReportForwardDirective,
   buildPanelHtml,
   classifyWatchdogState,
   computeBudgetStatus,
   createLatestWinsQueue,
+  createReportForwardGuard,
   createWatchdogService,
   createWorkspaceOpenHandler,
+  filterGroupRooms,
+  isGroupRoom,
   mergeThemeStylesPatch,
   normalizeWatchdogConfig,
   parseWatchdogLog,
+  parseWatchdogResult,
   validateWatchdogConfig,
   WATCHDOG_DEFAULT_CONFIG,
 } from '../main.ts';
@@ -2343,6 +2348,10 @@ test('features tab: 模式→功能 rename keeps data-tab/ids and i18n keys in z
     'wdRunNow', 'wdMetaLastRun', 'wdMetaDuration', 'wdMetaExit', 'wdMetaCycles',
     'wdLogTitle', 'wdLogOpen', 'wdLogEmpty', 'wdMissingHint',
     'wdLaunchAgentBadge', 'wdLaunchAgentHint',
+    'wdCfgRoomsAll', 'wdCfgRoomsAllMeta', 'wdCfgRoomsSelAll', 'wdCfgRoomsClear',
+    'wdCfgRoomsLoading', 'wdCfgRoomsEmpty', 'wdCfgRoomsErr', 'wdCfgRoomsRetry',
+    'wdCfgRoomsNeed', 'wdCfgRoomsMembers', 'wdCfgRoomsPaused',
+    'wdCfgScopeRoots', 'wdCfgScopeRootsHint', 'wdCfgScopeErr',
     'greenEnergyModel', 'greenRestoreModel', 'greenSyncFromAlma', 'greenRestoreHintOn', 'greenRestoreHintOff'
   ];
   for (const lang of ['zh', 'en']) {
@@ -2375,7 +2384,7 @@ test('panel: watchdog card renders missing/on/paused/disabled/error states with 
   assert.match(out, /class="card wd-card" id="wdCard"/);
   assert.match(out, /class="wd-badge is-missing"/);
   assert.match(out, /<span class="wd-dot is-off"><\/span>未安装/);
-  assert.match(out, /未检测到 room-watchdog 插件/);
+  assert.match(out, /未检测到巡检组件/);
   assert.match(out, /id="wdToggle"[^>]*disabled/);
   assert.match(out, /aria-checked="false"/);
   assert.match(out, /id="wdRunNow"[^>]*disabled/);
@@ -2418,7 +2427,7 @@ test('panel: watchdog card renders missing/on/paused/disabled/error states with 
   assert.match(out, /class="wd-badge is-disabled"/);
   assert.match(out, /<span class="wd-dot is-disabled"><\/span>已停用/);
   assert.match(out, /aria-checked="false"/);
-  assert.match(out, /room-watchdog 插件已停用/);
+  assert.match(out, /定时巡检已停用/);
   assert.match(out, /id="wdRunNow"[^>]*disabled/);
 
   // error → is-error 徽标 + 异常 + 错误行
@@ -2488,7 +2497,25 @@ test('panel: switching to the Functions tab loads watchdog status and stops poll
   env.sandbox.window.OMT_APP.stopWatchdogPolling();
 });
 
-test('watchdog service: maps plugin/snapshot state, parses log and degrades without execute-command', async () => {
+function makeFakeChild({ stdout = '', stderr = '', exitCode = 0, signal = null, emitError = null } = {}) {
+  const proc = new EventEmitter();
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  proc.exitCode = null;
+  proc.signalCode = null;
+  proc.kill = () => { proc.signalCode = proc.signalCode || 'SIGKILL'; };
+  setImmediate(() => {
+    if (emitError) { proc.emit('error', emitError); return; }
+    if (stdout) proc.stdout.emit('data', Buffer.from(stdout));
+    if (stderr) proc.stderr.emit('data', Buffer.from(stderr));
+    proc.exitCode = exitCode;
+    proc.signalCode = signal;
+    proc.emit('close', exitCode, signal);
+  });
+  return proc;
+}
+
+test('watchdog service: embedded scheduler runs python, parses WATCHDOG_RESULT into snapshot targetRooms, maps states', async () => {
   const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-wd-'));
   try {
     const cfgDir = join(home, '.config', 'alma');
@@ -2498,94 +2525,127 @@ test('watchdog service: maps plugin/snapshot state, parses log and degrades with
       '2026-12-30 09:11:58 timeout alert: 3 timeouts in 30m',
       '2026-12-30 09:12:00 api error: boom',
     ].join('\n') + '\n', 'utf8');
-    const depsBase = { home, platform: 'linux', readFile: p => readFileSync(p, 'utf8'), exists: p => existsSync(p) };
 
-    // missing：/api/plugins 无 room-watchdog，execute-command 404 → 降级读日志/快照，不抛错
-    const missingApi = async (path) => {
-      if (path === '/api/plugins') return [{ id: 'oh-my-alma', enabled: true, status: 'enabled' }];
-      throw new Error('HTTP 404: {"error":"Command not found: room-watchdog.status"}');
+    const spawns = [];
+    const spawnOk = (cmd, args, opts) => {
+      spawns.push({ cmd, args, env: opts.env });
+      return makeFakeChild({
+        stdout: 'WATCHDOG_RESULT {"rooms":{"mode":"all","count":1,"targets":["room_abc-123"],"skipped":["room_dm-1"]}}\n',
+      });
     };
-    const svcMissing = createWatchdogService({ ...depsBase, apiFetch: missingApi });
-    let st = await svcMissing.status();
+    const svc = createWatchdogService({
+      home, platform: 'linux', scriptPath: '/tmp/room-watchdog.py', python: 'python3', spawn: spawnOk,
+      apiFetch: async () => ({ rooms: [] }),
+    });
+    let st = await svc.status();
     assert.equal(st.ok, true);
-    assert.equal(st.state, 'missing');
-    assert.equal(st.installed, false);
-    assert.equal(st.commandAvailable, false);
-    assert.equal(st.degraded, true);
-    assert.match(st.commandError, /Command not found/);
+    assert.equal(st.installed, true);
+    assert.equal(st.state, 'on');
+    assert.equal(st.enabled, true);
+    assert.equal(st.commandAvailable, true);
+    assert.equal(st.degraded, false);
+    assert.equal(st.targetRooms, null, 'no run yet → targetRooms null');
+    assert.deepEqual(st.config, { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: false });
     assert.equal(st.logLines.length, 3);
     assert.deepEqual(st.logLines[1], { time: '09:11:58', text: 'timeout alert: 3 timeouts in 30m', level: 'warn' });
     assert.equal(st.logLines[2].level, 'err');
-    const togFail = await svcMissing.toggle(true);
-    assert.equal(togFail.ok, false);
-    assert.match(togFail.error, /404/);
 
-    // disabled：插件在列表中但 enabled=false
-    const disabledApi = async (path) => {
-      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: false, status: 'disabled' }];
-      throw new Error('HTTP 404');
-    };
-    st = await createWatchdogService({ ...depsBase, apiFetch: disabledApi }).status();
-    assert.equal(st.state, 'disabled');
-    assert.equal(st.installed, true);
-    assert.equal(st.enabled, false);
+    // 触发一轮：解析 WATCHDOG_RESULT → 快照 targetRooms
+    const run = await svc.runNow();
+    assert.equal(run.ok, true);
+    assert.equal(run.started, true);
+    await svc.whenIdle();
+    st = await svc.status();
+    assert.equal(st.cycles, 1);
+    assert.equal(st.lastExitCode, 0);
+    assert.deepEqual(st.targetRooms, { mode: 'all', count: 1, targets: ['room_abc-123'], skipped: ['room_dm-1'] });
+    assert.equal(spawns[0].args[0], '/tmp/room-watchdog.py');
+    assert.equal(spawns[0].env.WATCHDOG_SCOPE_ROOTS, '', 'empty scopeRoots stays empty so python warns');
+    assert.equal(spawns[0].env.WATCHDOG_ROOM_IDS, '', 'empty rooms → traverse all group rooms');
+    assert.equal(spawns[0].env.WATCHDOG_SILENCE_SEC, '720');
+    const snap = JSON.parse(readFileSync(join(cfgDir, 'room-watchdog-plugin-state.json'), 'utf8'));
+    assert.deepEqual(snap.targetRooms, { mode: 'all', count: 1, targets: ['room_abc-123'], skipped: ['room_dm-1'] });
+    assert.equal(snap.config.rooms.length, 0);
+    assert.equal(snap.enabled, true);
+    assert.equal(snap.pluginId, 'oh-my-alma', 'snapshot belongs to host plugin after merge');
 
-    const makeApi = (payload, log = []) => async (path, init = {}) => {
-      log.push([path, String(init.method || 'GET').toUpperCase()]);
-      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: true, status: 'enabled' }];
-      if (path === '/api/plugins/execute-command') {
-        const body = JSON.parse(init.body || '{}');
-        if (body.commandId === 'room-watchdog.status') return { ok: true, result: payload };
-        if (body.commandId === 'room-watchdog.run-now') return { ok: true };
-      }
-      if (/^\/api\/plugins\/room-watchdog\/(enable|disable)$/.test(path)) return { ok: true };
-      return null;
-    };
+    // scopeRoots 非空 → 自动追加 <home>/.config/alma/plugins；rooms 非空 → 逗号拼接
+    const svc2 = createWatchdogService({
+      home, platform: 'linux', scriptPath: '/tmp/room-watchdog.py', python: 'python3', spawn: spawnOk,
+      apiFetch: async () => ({ rooms: [] }),
+    });
+    const saved = await svc2.saveConfig({ enabled: true, intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 3, scopeRoots: ['/work', '/work/app'], rooms: ['room_abc-123', 'room_def-456'] });
+    assert.equal(saved.ok, true);
+    const env2 = svc2.buildChildEnv();
+    assert.equal(env2.WATCHDOG_SCOPE_ROOTS, `/work:/work/app:${join(home, '.config', 'alma', 'plugins')}`);
+    assert.equal(env2.WATCHDOG_ROOM_IDS, 'room_abc-123,room_def-456');
+    assert.equal(env2.WATCHDOG_SILENCE_SEC, '600');
+    assert.equal(env2.WATCHDOG_COOLDOWN_SEC, '300');
+    assert.equal(env2.WATCHDOG_MAX_WAKES, '3');
+    const cfgFile = JSON.parse(readFileSync(join(cfgDir, 'room-watchdog-config.json'), 'utf8'));
+    assert.deepEqual(cfgFile.scopeRoots, ['/work', '/work/app']);
+    assert.deepEqual(cfgFile.rooms, ['room_abc-123', 'room_def-456']);
 
-    // paused
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ pluginId: 'room-watchdog', enabled: true, paused: true, running: false, cycles: 7, lastRunAt: '2026-12-30T09:11:58.000Z', lastExitCode: 0, lastDurationMs: 950, lastError: null, scriptPath: '/tmp/room-watchdog.py', python: 'python3' }) }).status();
-    assert.equal(st.state, 'paused');
-    assert.equal(st.commandAvailable, true);
-    assert.equal(st.degraded, false);
-    assert.equal(st.cycles, 7);
-    assert.equal(st.lastDurationMs, 950);
-    assert.equal(st.scriptPath, '/tmp/room-watchdog.py');
-    assert.equal(st.python, 'python3');
-
-    // on
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, running: false, cycles: 8, lastExitCode: 0 }) }).status();
-    assert.equal(st.state, 'on');
-
-    // running
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, running: true }) }).status();
-    assert.equal(st.state, 'running');
-
-    // error：lastExitCode 非 0 / lastError
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, lastExitCode: 1, lastError: 'boom' }) }).status();
-    assert.equal(st.state, 'error');
-    assert.equal(st.lastError, 'boom');
-    assert.equal(classifyWatchdogState({ installed: true, enabled: true, lastExitCode: 2 }), 'error');
-
-    // launchAgentActive：插件上报优先；未上报时桥接兜底探测 plist 是否存在
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, launchAgentActive: true }) }).status();
-    assert.equal(st.launchAgentActive, true);
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false }) }).status();
-    assert.equal(st.launchAgentActive, false);
-    mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true });
-    writeFileSync(join(home, 'Library', 'LaunchAgents', 'com.alma.room-watchdog.plist'), '<plist/>', 'utf8');
-    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false }) }).status();
-    assert.equal(st.launchAgentActive, true);
-
-    // toggle / runNow 走插件命令
-    const calls = [];
-    const svc = createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, running: false }, calls) });
+    // toggle(false) → disabled；toggle(true) → on
     const off = await svc.toggle(false);
     assert.equal(off.ok, true);
     assert.equal(off.enabled, false);
-    assert.ok(calls.some(([p, m]) => p === '/api/plugins/room-watchdog/disable' && m === 'POST'));
-    const run = await svc.runNow();
-    assert.equal(run.ok, true);
-    assert.ok(calls.some(([p, m]) => p === '/api/plugins/execute-command' && m === 'POST'));
+    assert.equal(off.status.state, 'disabled');
+    assert.equal(off.status.enabled, false);
+    const on = await svc.toggle(true);
+    assert.equal(on.ok, true);
+    assert.equal(on.status.state, 'on');
+    svc.dispose();
+    svc2.dispose();
+
+    // 解析失败 / 无该行 → targetRooms: null 且不改 lastExitCode
+    for (const [label, stdout, expectLog] of [
+      ['bad json', 'WATCHDOG_RESULT {not json\n', 'WATCHDOG_RESULT parse failed'],
+      ['missing line', 'some other output\n', null],
+    ]) {
+      const svc3 = createWatchdogService({
+        home, platform: 'linux', scriptPath: '/tmp/room-watchdog.py', python: 'python3',
+        spawn: () => makeFakeChild({ stdout }), apiFetch: async () => ({ rooms: [] }),
+      });
+      await svc3.runNow();
+      await svc3.whenIdle();
+      const s3 = await svc3.status();
+      assert.equal(s3.targetRooms, null, label);
+      assert.equal(s3.lastExitCode, 0, label);
+      if (expectLog) assert.ok(s3.logLines.some(l => l.text.includes(expectLog)), label);
+      svc3.dispose();
+    }
+
+    // spawn error → lastError，锁释放（下一轮可再启动）
+    let throwNext = true;
+    const svc4 = createWatchdogService({
+      home, platform: 'linux', scriptPath: '/tmp/room-watchdog.py', python: 'python3',
+      spawn: () => {
+        if (throwNext) { throwNext = false; throw new Error('ENOENT'); }
+        return makeFakeChild({ stdout: 'WATCHDOG_RESULT {"rooms":{"mode":"selected","count":1,"targets":["room_abc-123"],"skipped":[]}}\n' });
+      },
+      apiFetch: async () => ({ rooms: [] }),
+    });
+    await svc4.runNow();
+    await svc4.whenIdle();
+    let s4 = await svc4.status();
+    assert.match(s4.lastError, /^spawn error/);
+    assert.equal(s4.state, 'error');
+    assert.equal(s4.running, false);
+    await svc4.runNow();
+    await svc4.whenIdle();
+    s4 = await svc4.status();
+    assert.equal(s4.lastError, null);
+    assert.equal(s4.state, 'on');
+    assert.deepEqual(s4.targetRooms, { mode: 'selected', count: 1, targets: ['room_abc-123'], skipped: [] });
+    svc4.dispose();
+
+    // launchAgentActive：plist 存在即上报 true
+    mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true });
+    writeFileSync(join(home, 'Library', 'LaunchAgents', 'com.alma.room-watchdog.plist'), '<plist/>', 'utf8');
+    const svc5 = createWatchdogService({ home, platform: 'linux', spawn: spawnOk, apiFetch: async () => ({ rooms: [] }) });
+    assert.equal((await svc5.status()).launchAgentActive, true);
+    svc5.dispose();
 
     // 日志解析：无时间前缀的行也保留
     const parsed = parseWatchdogLog('plain line\nerror: failed to run\n', 10);
@@ -2594,6 +2654,27 @@ test('watchdog service: maps plugin/snapshot state, parses log and degrades with
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('watchdog service: rooms() returns only group rooms with memberCount', async () => {
+  const svc = createWatchdogService({
+    home: join(tmpdir(), 'oh-my-alma-wd-rooms-none'),
+    platform: 'linux',
+    apiFetch: async (path) => {
+      assert.equal(path, '/api/rooms');
+      return { rooms: [
+        { threadId: 'room_abc-123', title: '插件', mode: 'group', members: ['a', 'b'], paused: true },
+        { threadId: 'room_dm-1', title: '私聊', mode: 'dm', members: ['a', 'b'] },
+        { threadId: 'room_solo-1', title: '单人', mode: 'group', members: ['a'] },
+      ] };
+    },
+  });
+  const res = await svc.rooms();
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.rooms, [{ id: 'room_abc-123', title: '插件', memberCount: 2, paused: true }]);
+  const fail = await createWatchdogService({ home: join(tmpdir(), 'oh-my-alma-wd-rooms-none'), platform: 'linux', apiFetch: async () => { throw new Error('boom'); } }).rooms();
+  assert.equal(fail.ok, false);
+  assert.match(fail.error, /boom/);
 });
 
 test('green-mode: saveGreenRestore writes restore snapshot and only PUTs /api/bots when mode is off', async () => {
@@ -2822,66 +2903,48 @@ test('watchdog config: status exposes config, falls back to config file, clamps 
     const cfgDir = join(home, '.config', 'alma');
     mkdirSync(cfgDir, { recursive: true });
     const configPath = join(cfgDir, 'room-watchdog-config.json');
-    const depsBase = { home, platform: 'linux', readFile: p => readFileSync(p, 'utf8'), exists: p => existsSync(p) };
-    const apiWith = payload => async (path, init = {}) => {
-      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: true, status: 'enabled' }];
-      if (path === '/api/plugins/execute-command') {
-        const body = JSON.parse(init.body || '{}');
-        if (body.commandId === 'room-watchdog.status') return { success: true, result: payload };
-      }
-      return null;
-    };
+    const svc = () => createWatchdogService({ home, platform: 'linux', apiFetch: async () => ({ rooms: [] }) });
 
-    // 1) 插件 status 直接带 config → 透出
-    const pluginCfg = { intervalSec: 300, silenceSec: 900, cooldownSec: 600, maxWakes: 3, roomId: 'room_abc-123' };
-    let st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false, config: pluginCfg }) }).status();
+    // 1) 配置文件合法值 → 原样透出
+    const pluginCfg = { enabled: false, intervalSec: 300, silenceSec: 900, cooldownSec: 600, maxWakes: 3, scopeRoots: ['/work'], rooms: ['room_abc-123'], reportGuard: true };
+    writeFileSync(configPath, JSON.stringify(pluginCfg), 'utf8');
+    let st = await svc().status();
     assert.deepEqual(st.config, pluginCfg);
+    assert.equal(st.enabled, false);
+    assert.equal(st.state, 'disabled');
 
-    // 2) 插件未上报 config → 只读配置文件兜底，越界钳制 + 缺字段/非法房间回退
-    writeFileSync(configPath, JSON.stringify({ intervalSec: 5, silenceSec: 999999, maxWakes: 99, roomId: 'bad id' }), 'utf8');
-    st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false }) }).status();
-    assert.deepEqual(st.config, { intervalSec: 30, silenceSec: 86400, cooldownSec: 1800, maxWakes: 10, roomId: '' });
+    // 2) 越界钳制 + 缺字段/非法房间/非法范围回退默认
+    writeFileSync(configPath, JSON.stringify({ intervalSec: 5, silenceSec: 999999, maxWakes: 99, rooms: ['bad id'], scopeRoots: ['relative/path'] }), 'utf8');
+    st = await svc().status();
+    assert.deepEqual(st.config, { enabled: true, intervalSec: 30, silenceSec: 86400, cooldownSec: 1800, maxWakes: 10, scopeRoots: [], rooms: [], reportGuard: false });
 
-    // 3) 配置文件损坏 → 回退默认值并记入 errors，不抛错
+    // 3) 配置文件损坏 → 回退默认值并 warn，不抛错
+    const warns = [];
     writeFileSync(configPath, '{not json', 'utf8');
-    st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false }) }).status();
-    assert.deepEqual(st.config, { intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: '' });
-    assert.ok(st.errors.some(e => e.step === 'read config'));
+    st = await createWatchdogService({
+      home, platform: 'linux', apiFetch: async () => ({ rooms: [] }),
+      context: { logger: { warn: m => warns.push(m) } },
+    }).status();
+    assert.deepEqual(st.config, { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: false });
+    assert.ok(warns.some(m => m.includes('config JSON invalid')));
 
     // 4) 配置文件缺失 → 默认值
     rmSync(configPath);
-    st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false }) }).status();
-    assert.equal(st.config.intervalSec, 120);
-    assert.equal(st.config.roomId, '', '仓库默认房间 ID 必须为空（不写死本机房间）');
+    st = await svc().status();
+    assert.deepEqual(st.config, { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: false });
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('watchdog config: saveConfig rejects out-of-range values and proxies room-watchdog.config.save', async () => {
+test('watchdog config: saveConfig validates, writes atomically and rejects out-of-range/invalid values', async () => {
   const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-wd-save-'));
   try {
-    const calls = [];
-    const api = async (path, init = {}) => {
-      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: true, status: 'enabled' }];
-      if (path === '/api/plugins/execute-command') {
-        const body = JSON.parse(init.body || '{}');
-        calls.push(body);
-        if (body.commandId === 'room-watchdog.config.save') {
-          const c = body.args[0];
-          if (c.roomId === 'fail_room') return { success: true, result: { ok: false, error: 'disk full' } };
-          return { success: true, result: { ok: true, config: c } };
-        }
-        if (body.commandId === 'room-watchdog.status') return { ok: true, result: { enabled: true, paused: false } };
-      }
-      return null;
-    };
-    const svc = createWatchdogService({
-      home, platform: 'linux', apiFetch: api,
-      readFile: p => readFileSync(p, 'utf8'), exists: p => existsSync(p)
-    });
-
-    const good = { intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 4, roomId: 'room_abc-123' };
+    const cfgDir = join(home, '.config', 'alma');
+    const configPath = join(cfgDir, 'room-watchdog-config.json');
+    let apiCalls = 0;
+    const svc = createWatchdogService({ home, platform: 'linux', apiFetch: async () => { apiCalls++; return { rooms: [] }; } });
+    const good = { enabled: true, intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 4, scopeRoots: ['/work'], rooms: ['room_abc-123'], reportGuard: false };
     for (const bad of [
       { ...good, intervalSec: 29 },
       { ...good, intervalSec: 3601 },
@@ -2891,71 +2954,480 @@ test('watchdog config: saveConfig rejects out-of-range values and proxies room-w
       { ...good, maxWakes: 0 },
       { ...good, maxWakes: 11 },
       { ...good, intervalSec: 'abc' },
-      { ...good, roomId: 'bad id' },
-      { ...good, roomId: 'short' },
-      null
+      { ...good, rooms: ['bad id'] },
+      { ...good, rooms: ['short'] },
+      { ...good, scopeRoots: ['relative/path'] },
+      { ...good, enabled: 'yes' },
+      null,
     ]) {
       const r = await svc.saveConfig(bad);
-      assert.equal(r.ok, false);
+      assert.equal(r.ok, false, JSON.stringify(bad));
       assert.ok(r.error);
     }
-    assert.equal(calls.length, 0, 'invalid config must not hit execute-command');
+    assert.equal(existsSync(configPath), false, 'invalid config must not be written');
+    assert.equal(apiCalls, 0, 'saveConfig is local, no API calls');
 
-    // 合法配置：走 room-watchdog.config.save，args=[cfg]，强制取整
-    const ok = await svc.saveConfig({ ...good, intervalSec: 60.4, maxWakes: '4' });
+    // 合法配置：整数取整、去重、写盘并更新内存配置
+    const ok = await svc.saveConfig({ ...good, intervalSec: 60.4, maxWakes: '4', rooms: [' room_abc-123 ', 'room_abc-123'], scopeRoots: [' /work ', '/work'] });
     assert.equal(ok.ok, true);
     assert.deepEqual(ok.config, good);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].commandId, 'room-watchdog.config.save');
-    assert.deepEqual(calls[0].args, [good]);
+    const disk = JSON.parse(readFileSync(configPath, 'utf8'));
+    assert.deepEqual(disk, good);
+    assert.deepEqual(svc.getConfig(), good);
 
-    // 插件返回错误 → 透传 ok/error
-    const fail = await svc.saveConfig({ ...good, roomId: 'fail_room' });
-    assert.equal(fail.ok, false);
-    assert.equal(fail.error, 'disk full');
+    // enabled=false 停用
+    const off = await svc.saveConfig({ ...good, enabled: false });
+    assert.equal(off.ok, true);
+    assert.equal(off.config.enabled, false);
+    svc.dispose();
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('watchdog config: normalize/validate fall back to defaults, clamp on read and reject on write', () => {
+test('watchdog config: normalize/validate defaults, clamp on read and reject on write; no hardcoded room IDs', () => {
   assert.deepEqual(normalizeWatchdogConfig(null), WATCHDOG_DEFAULT_CONFIG);
   assert.deepEqual(normalizeWatchdogConfig('garbage'), WATCHDOG_DEFAULT_CONFIG);
   assert.deepEqual(normalizeWatchdogConfig([]), WATCHDOG_DEFAULT_CONFIG);
   assert.deepEqual(
-    normalizeWatchdogConfig({ intervalSec: 'NaN', silenceSec: -5, cooldownSec: 1e9, maxWakes: 2.6, roomId: 'x' }),
-    { intervalSec: 120, silenceSec: 60, cooldownSec: 86400, maxWakes: 3, roomId: '' }
+    normalizeWatchdogConfig({ intervalSec: 'NaN', silenceSec: -5, cooldownSec: 1e9, maxWakes: 2.6, rooms: ['bad id'], scopeRoots: ['relative'] }),
+    { enabled: true, intervalSec: 120, silenceSec: 60, cooldownSec: 86400, maxWakes: 3, scopeRoots: [], rooms: [], reportGuard: false }
   );
   assert.deepEqual(
-    normalizeWatchdogConfig({ intervalSec: 45, silenceSec: 600, cooldownSec: 0, maxWakes: 1, roomId: 'room_abc-123' }),
-    { intervalSec: 45, silenceSec: 600, cooldownSec: 0, maxWakes: 1, roomId: 'room_abc-123' }
+    normalizeWatchdogConfig({ enabled: false, intervalSec: 45, silenceSec: 600, cooldownSec: 0, maxWakes: 1, scopeRoots: ['/work'], rooms: ['room_abc-123'] }),
+    { enabled: false, intervalSec: 45, silenceSec: 600, cooldownSec: 0, maxWakes: 1, scopeRoots: ['/work'], rooms: ['room_abc-123'], reportGuard: false }
   );
 
-  const low = validateWatchdogConfig({ intervalSec: 5, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: 'room_abc-123' });
+  const low = validateWatchdogConfig({ intervalSec: 5, silenceSec: 720, cooldownSec: 1800, maxWakes: 2 });
   assert.equal(low.ok, false);
   assert.match(low.error, /intervalSec/);
-  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: 'bad id' }).ok, false);
-  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: 'short' }).ok, false);
-  const good = validateWatchdogConfig({ intervalSec: 30.6, silenceSec: 60, cooldownSec: 0, maxWakes: 10, roomId: ' room_abc-123 ' });
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, rooms: ['bad id'] }).ok, false);
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, rooms: ['short'] }).ok, false);
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: ['relative/path'] }).ok, false);
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, enabled: 'yes' }).ok, false);
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, reportGuard: 'yes' }).ok, false);
+  const good = validateWatchdogConfig({ intervalSec: 30.6, silenceSec: 60, cooldownSec: 0, maxWakes: 10, rooms: [' room_abc-123 '], scopeRoots: [' /work '] });
   assert.equal(good.ok, true);
-  assert.deepEqual(good.config, { intervalSec: 31, silenceSec: 60, cooldownSec: 0, maxWakes: 10, roomId: 'room_abc-123' });
+  assert.deepEqual(good.config, { enabled: true, intervalSec: 31, silenceSec: 60, cooldownSec: 0, maxWakes: 10, scopeRoots: ['/work'], rooms: ['room_abc-123'], reportGuard: false });
 
-  // 仓库默认配置不能写死任何本机房间 ID（开源红线：零本机私人标识）
-  assert.equal(WATCHDOG_DEFAULT_CONFIG.roomId, '');
+  // 默认配置：不写死本机房间 ID / 本机路径；rooms 空数组 = 巡检全部群聊房间
+  assert.deepEqual(WATCHDOG_DEFAULT_CONFIG, { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: false });
+  assert.ok(!('roomId' in WATCHDOG_DEFAULT_CONFIG));
   const mainSrc = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
-  const defBlock = mainSrc.slice(mainSrc.indexOf('WATCHDOG_DEFAULT_CONFIG'), mainSrc.indexOf('WATCHDOG_CONFIG_LIMITS'));
-  assert.ok(/roomId:\s*''/.test(defBlock), 'WATCHDOG_DEFAULT_CONFIG.roomId 必须为空串');
-  assert.ok(!/roomId:\s*'[A-Za-z0-9_-]{6,64}'/.test(defBlock), 'WATCHDOG_DEFAULT_CONFIG 不得硬编码房间 ID');
-  // 空房间 ID = 未配置：normalize 保留空串，validate 允许空串
-  assert.equal(normalizeWatchdogConfig({ intervalSec: 60, roomId: '' }).roomId, '');
-  const emptyRoom = validateWatchdogConfig({ intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2, roomId: '' });
-  assert.equal(emptyRoom.ok, true);
-  assert.equal(emptyRoom.config.roomId, '');
-  const noRoom = validateWatchdogConfig({ intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2 });
-  assert.equal(noRoom.ok, true);
-  assert.equal(noRoom.config.roomId, '');
-  // 面板弹窗同样不得硬编码房间 ID（空值应提示未配置，而不是填一个写死的房间）
+  const wdSrc = readFileSync(new URL('../src/watchdog.mjs', import.meta.url), 'utf8');
+  const pySrc = readFileSync(new URL('../room-watchdog.py', import.meta.url), 'utf8');
   const appSrc = readFileSync(new URL('../panel/app.js', import.meta.url), 'utf8');
-  assert.ok(/roomId: typeof raw\?\.roomId === 'string' \? raw\.roomId\.trim\(\) : ''/.test(appSrc), 'panel/app.js 房间 ID 兜底必须为空');
-  assert.ok(!/roomId: typeof raw\?\.roomId === 'string' && raw\.roomId \? raw\.roomId : '[^']+'/.test(appSrc), 'panel/app.js 不得硬编码房间 ID');
+  assert.ok(!/roomId/.test(wdSrc), 'watchdog module must not use legacy roomId');
+  assert.ok(!/roomId/.test(pySrc), 'python script must not use legacy roomId');
+  assert.ok(!/WATCHDOG_ROOM_ID\b/.test(pySrc), 'python script reads WATCHDOG_ROOM_IDS only');
+  assert.ok(!/\/Users\//.test(pySrc), 'python script must not contain private absolute paths');
+  assert.ok(!/execute-command/.test(mainSrc), 'main.ts must not call execute-command anymore');
+  assert.ok(!/room-watchdog\.(status|run-now|config\.save|pause|resume)/.test(mainSrc), 'main.ts must not route room-watchdog.* commands');
+  assert.ok(/watchdog\.rooms/.test(mainSrc), 'main.ts exposes watchdog.rooms RPC');
+  assert.ok(!/roomId/.test(appSrc), 'panel/app.js must not reference roomId');
+  assert.ok(/wdCfgRoomList/.test(appSrc) && /wdCfgRoomsAll/.test(appSrc) && /wdCfgScopeRoots/.test(appSrc));
+});
+
+test('watchdog: WATCHDOG_RESULT parsing and group-room filtering', () => {
+  const all = parseWatchdogResult('noise\nWATCHDOG_RESULT {"rooms":{"mode":"all","count":1,"targets":["room_abc-123"],"skipped":["room_dm-1"]}}\n');
+  assert.equal(all.ok, true);
+  assert.deepEqual(all.result, { mode: 'all', count: 1, targets: ['room_abc-123'], skipped: ['room_dm-1'] });
+
+  const selected = parseWatchdogResult('WATCHDOG_RESULT {"rooms":{"mode":"selected","count":0,"targets":[],"skipped":["room_dm-1"]}}\n');
+  assert.deepEqual(selected.result, { mode: 'selected', count: 0, targets: [], skipped: ['room_dm-1'] });
+
+  const last = parseWatchdogResult('WATCHDOG_RESULT {"rooms":{"mode":"all","count":1,"targets":["a"],"skipped":[]}}\nWATCHDOG_RESULT {"rooms":{"mode":"selected","count":2,"targets":["b","c"],"skipped":[]}}\n');
+  assert.equal(last.result.count, 2, 'uses the last marker line');
+
+  const missing = parseWatchdogResult('plain output');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.missing, true);
+  assert.equal(missing.result, null);
+  const broken = parseWatchdogResult('WATCHDOG_RESULT {oops');
+  assert.equal(broken.ok, false);
+  assert.equal(broken.missing, false);
+  assert.equal(broken.result, null);
+
+  const many = Array.from({ length: 80 }, (_, i) => `room_${String(i).padStart(4, '0')}`);
+  const capped = parseWatchdogResult('WATCHDOG_RESULT ' + JSON.stringify({ rooms: { mode: 'all', count: 80, targets: many, skipped: many } }));
+  assert.equal(capped.result.targets.length, 50, 'targets capped at 50');
+  assert.equal(capped.result.skipped.length, 50, 'skipped capped at 50');
+
+  // 群聊白名单：mode=group && members >= 2；私聊/单成员/未知 mode 跳过
+  const rooms = [
+    { threadId: 'room_abc-123', title: '插件', mode: 'group', members: ['a', 'b'], paused: false },
+    { threadId: 'room_dm-1', title: '私聊', mode: 'dm', members: ['a', 'b'] },
+    { threadId: 'room_solo-1', title: '单人', mode: 'group', members: ['a'] },
+    { threadId: 'room_new-1', title: '未知', mode: 'channel', members: ['a', 'b', 'c'] },
+  ];
+  assert.equal(isGroupRoom(rooms[0]), true);
+  assert.equal(isGroupRoom(rooms[1]), false);
+  assert.equal(isGroupRoom(rooms[2]), false);
+  assert.equal(isGroupRoom(rooms[3]), false);
+  assert.deepEqual(filterGroupRooms(rooms), [{ id: 'room_abc-123', title: '插件', memberCount: 2, paused: false }]);
+});
+
+test('panel: watchdog config dialog renders room multi-select (all rooms default) and scopeRoots', async () => {
+  const env = createPanelEnv();
+  const { S, doc } = env;
+  const calls = [];
+  env.sandbox.window.OhMyAlma = {
+    isAlma: true,
+    request: async (name, input) => {
+      calls.push({ name, input });
+      if (name === 'watchdog.rooms') return { ok: true, rooms: [
+        { id: 'room_abc-123', title: '插件', memberCount: 5, paused: false },
+        { id: 'room_def-456', title: '已暂停房间', memberCount: 3, paused: true },
+      ] };
+      if (name === 'watchdog.saveConfig') return { ok: true, config: input };
+      return null;
+    }
+  };
+  S.state.watchdog = {
+    loading: false, busy: false, acting: false, error: '', rooms: null,
+    data: { config: { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: ['/work'], rooms: ['room_abc-123'] } }
+  };
+  env.sandbox.window.OMT_APP.openWatchdogConfigDialog();
+  await new Promise(r => setTimeout(r, 20));
+  const body = doc.getElementById('dialogBody').innerHTML;
+  assert.match(body, /class="wd-room-item wd-room-all"/);
+  assert.match(body, /id="wdCfgRoomsAll"/);
+  assert.match(body, /id="wdCfgRoomList"/);
+  assert.match(body, /id="wdCfgRoomsTools"/);
+  assert.match(body, /id="wdCfgRoomsSelAll"/);
+  assert.match(body, /id="wdCfgRoomsClear"/);
+  assert.match(body, /id="wdCfgRoomsLoading"/);
+  assert.match(body, /id="wdCfgRoomsEmpty"/);
+  assert.match(body, /id="wdCfgRoomsErr"/);
+  assert.match(body, /id="wdCfgRoomsRetry"/);
+  assert.match(body, /id="wdCfgScopeRoots"/);
+  assert.match(body, /全部房间（默认）/);
+  assert.ok(calls.some(c => c.name === 'watchdog.rooms'), 'selecting specific rooms loads room list');
+  const listHtml = doc.getElementById('wdCfgRoomList').innerHTML;
+  assert.match(listHtml, /data-room-id="room_abc-123"/);
+  assert.match(listHtml, /插件/);
+  assert.match(listHtml, /5 人/);
+  assert.match(listHtml, /已暂停/);
+  assert.match(listHtml, /class="wd-room-item is-checked" data-room-id="room_abc-123"/);
+  assert.doesNotMatch(listHtml, /class="wd-room-item is-checked" data-room-id="room_def-456"/);
+
+  // 默认全部房间（rooms: []）时勾选「全部房间」且不会去拉列表
+  calls.length = 0;
+  S.state.watchdog.data.config.rooms = [];
+  env.sandbox.window.OMT_APP.openWatchdogConfigDialog();
+  await new Promise(r => setTimeout(r, 20));
+  const body2 = doc.getElementById('dialogBody').innerHTML;
+  assert.match(body2, /id="wdCfgRoomsAll" checked/);
+  assert.ok(!calls.some(c => c.name === 'watchdog.rooms'), 'default all-rooms mode does not fetch room list');
+});
+
+test('room-watchdog.py: filters group rooms, warns when all selected are skipped / scope roots empty, and emits WATCHDOG_RESULT', async () => {
+  const { createServer } = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-py-'));
+  const server = createServer((req, res) => {
+    const send = obj => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.url === '/api/rooms') {
+      send({ rooms: [
+        { threadId: 'room_abc-123', title: '插件', mode: 'group', members: ['a', 'b'] },
+        { threadId: 'room_dm-1', title: '私聊', mode: 'dm', members: ['a', 'b'] },
+        { threadId: 'room_solo-1', title: '单人', mode: 'group', members: ['a'] },
+      ] });
+      return;
+    }
+    if (req.url.startsWith('/api/rooms/')) { send({ paused: true }); return; }
+    if (req.url === '/api/herdr/workspaces') { send({ workspaces: [] }); return; }
+    if (req.url === '/api/herdr/groups') { send({ groups: {} }); return; }
+    if (req.url === '/api/lead/all') { send({ leads: [] }); return; }
+    send({});
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const runPy = (extraEnv) => new Promise((resolve, reject) => {
+    const child = spawn('python3', [join(ROOT, 'room-watchdog.py'), '--dry-run'], {
+      env: {
+        ...process.env,
+        HOME: home,
+        WATCHDOG_ALMA_API: `http://127.0.0.1:${port}/api`,
+        WATCHDOG_NATIVE_LOG: '',
+        WATCHDOG_ROOM_IDS: '',
+        WATCHDOG_SCOPE_ROOTS: '',
+        ...extraEnv,
+      },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => { stdout += String(d); });
+    child.stderr.on('data', d => { stderr += String(d); });
+    child.on('error', reject);
+    child.on('close', code => resolve({ code, stdout, stderr }));
+  });
+  const markerOf = out => out.split('\n').find(l => l.startsWith('WATCHDOG_RESULT '));
+  const logPath = join(home, '.config', 'alma', 'logs', 'room-watchdog.log');
+  try {
+    // 1) WATCHDOG_ROOM_IDS 为空 → 遍历 /api/rooms，只留 1 个群聊房间；scopeRoots 为空 → warn 但不过滤
+    let r = await runPy({});
+    assert.equal(r.code, 0, r.stderr);
+    const marker = markerOf(r.stdout);
+    assert.ok(marker, 'WATCHDOG_RESULT line emitted');
+    assert.deepEqual(JSON.parse(marker.slice('WATCHDOG_RESULT '.length)), { rooms: { mode: 'all', count: 1, targets: ['room_abc-123'], skipped: ['room_dm-1', 'room_solo-1'] } });
+    let logText = readFileSync(logPath, 'utf8');
+    assert.match(logText, /warn: WATCHDOG_SCOPE_ROOTS is empty, scope filter disabled/);
+    assert.match(logText, /rooms: all \(1 group, 2 skipped\)/);
+    assert.match(logText, /skip non-group room room_dm-1 \(mode=dm, members=2\)/);
+    assert.match(r.stderr, /warn: WATCHDOG_SCOPE_ROOTS is empty/);
+
+    // 2) 选中的房间全是私聊/单人 → count 0 + warn（不能静默），退出码仍 0
+    r = await runPy({ WATCHDOG_ROOM_IDS: 'room_dm-1,room_solo-1' });
+    assert.equal(r.code, 0, r.stderr);
+    const marker2 = markerOf(r.stdout);
+    assert.deepEqual(JSON.parse(marker2.slice('WATCHDOG_RESULT '.length)), { rooms: { mode: 'selected', count: 0, targets: [], skipped: ['room_dm-1', 'room_solo-1'] } });
+    logText = readFileSync(logPath, 'utf8');
+    assert.match(logText, /warn: all selected rooms skipped \(non-group\): room_dm-1,room_solo-1/);
+    assert.match(logText, /rooms: selected \(0\/2\)/);
+    assert.match(r.stderr, /warn: all selected rooms skipped/);
+
+    // 3) 选中群聊房间 → mode=selected count=1；scopeRoots 非空时不 warn
+    r = await runPy({ WATCHDOG_ROOM_IDS: 'room_abc-123', WATCHDOG_SCOPE_ROOTS: '/work:/work/app' });
+    assert.equal(r.code, 0, r.stderr);
+    const marker3 = markerOf(r.stdout);
+    assert.deepEqual(JSON.parse(marker3.slice('WATCHDOG_RESULT '.length)), { rooms: { mode: 'selected', count: 1, targets: ['room_abc-123'], skipped: [] } });
+    logText = readFileSync(logPath, 'utf8');
+    assert.match(logText, /rooms: selected \(1\/1\)/);
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('report-forward A+: directive is verbatim-stable, carries room thread id, and degrades on mapping conflict', async () => {
+  const specific = buildReportForwardDirective('room_abc-123');
+  assert.match(specific, /room_abc-123/);
+  assert.match(specific, /\[Room/);
+  assert.match(specific, /alma room post/);
+  assert.equal(specific, buildReportForwardDirective('room_abc-123'), 'directive must be byte-identical across calls');
+  assert.doesNotMatch(specific, /\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}/, 'no timestamps that would break prompt cache');
+  const generic = buildReportForwardDirective('');
+  assert.doesNotMatch(generic, /room_abc-123/);
+  assert.match(generic, /房间 ID 见 system prompt 里的房间信息/);
+
+  let roomForLane = 'room_abc-123';
+  let apiCalls = 0;
+  const warns = [];
+  const guard = createReportForwardGuard({
+    refreshIntervalMs: 1_000_000,
+    logger: { warn: m => warns.push(m) },
+    apiFetch: async (path) => {
+      apiCalls++;
+      if (path === '/api/threads') {
+        return [
+          { id: 'lane-1', title: 'Room lane · 开发 · 房间' },
+          { id: 'th-normal', title: '普通会话' },
+        ];
+      }
+      if (path === '/api/threads/lane-1') {
+        return { id: 'lane-1', metadata: { botLane: { botId: 'bot_dev', roomThreadId: roomForLane } } };
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+
+  const r1 = await guard.refresh();
+  assert.equal(r1.ok, true);
+  assert.equal(guard.size(), 1, 'only title-prefixed lanes are mapped');
+
+  const callsAfterRefresh = apiCalls;
+  const out1 = { systemPrompt: 'BASE PROMPT' };
+  guard.handle({ threadId: 'lane-1' }, out1);
+  assert.equal(apiCalls, callsAfterRefresh, 'hook must never issue network requests');
+  assert.match(out1.systemPrompt, /^BASE PROMPT\n\n/);
+  assert.match(out1.systemPrompt, /room_abc-123/);
+
+  const out2 = { systemPrompt: 'BASE PROMPT' };
+  guard.handle({ threadId: 'lane-1' }, out2);
+  assert.equal(out2.systemPrompt, out1.systemPrompt, 'two calls must produce identical text');
+
+  const untouched = { systemPrompt: 'BASE PROMPT' };
+  guard.handle({ threadId: 'th-normal' }, untouched);
+  assert.equal(untouched.systemPrompt, 'BASE PROMPT', 'non-lane threads are not touched');
+
+  // 同一 lane 两次刷新映射到不同 room → 降级为通用文案（不含具体房间 ID）
+  roomForLane = 'room_other-456';
+  const r2 = await guard.refresh();
+  assert.equal(r2.ok, true);
+  assert.equal(guard.isDegraded('lane-1'), true);
+  assert.ok(warns.some(m => m.includes('mapping conflict')));
+  const out3 = { systemPrompt: '' };
+  guard.handle({ threadId: 'lane-1' }, out3);
+  assert.doesNotMatch(out3.systemPrompt, /room_abc-123|room_other-456/);
+  assert.match(out3.systemPrompt, /房间 ID 见 system prompt 里的房间信息/);
+  guard.stop();
+
+  // 刷新失败但已有旧缓存 → 降级为通用文案
+  let fail = false;
+  const warns2 = [];
+  const guard2 = createReportForwardGuard({
+    refreshIntervalMs: 1_000_000,
+    logger: { warn: m => warns2.push(m) },
+    apiFetch: async (path) => {
+      if (fail) throw new Error('api down');
+      if (path === '/api/threads') return [{ id: 'lane-2', title: 'Room lane · 架构 · 房间' }];
+      if (path === '/api/threads/lane-2') return { id: 'lane-2', metadata: { botLane: { roomThreadId: 'room_keep-789' } } };
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+  await guard2.refresh();
+  const okOut = {};
+  guard2.handle({ threadId: 'lane-2' }, okOut);
+  assert.match(okOut.systemPrompt, /room_keep-789/);
+  fail = true;
+  const failed = await guard2.refresh();
+  assert.equal(failed.ok, false);
+  assert.ok(warns2.some(m => m.includes('refresh failed')));
+  const degOut = {};
+  guard2.handle({ threadId: 'lane-2' }, degOut);
+  assert.doesNotMatch(degOut.systemPrompt, /room_keep-789/);
+  assert.match(degOut.systemPrompt, /房间 ID 见 system prompt 里的房间信息/);
+  guard2.stop();
+});
+
+function makeReportGuardFixture({ replyAgeMs = 300_000, replyId = 'm1', replyText = 'SECRET-REPORT-BODY', forwarded = false } = {}) {
+  const ts = new Date(Date.now() - replyAgeMs).toISOString();
+  const calls = [];
+  const posts = [];
+  const state = { replyId, forwarded, replyAgeMs };
+  const apiFetch = async (path, init = {}) => {
+    const method = String(init.method || 'GET').toUpperCase();
+    calls.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
+    if (path === '/api/threads' && method === 'GET') {
+      return [{ id: 'lane-1', title: 'Room lane · 开发 · 测试房间' }];
+    }
+    if (path === '/api/threads/lane-1' && method === 'GET') {
+      return { id: 'lane-1', metadata: { botLane: { botId: 'bot_1', roomThreadId: 'room_abc-123' } } };
+    }
+    if (path === '/api/rooms' && method === 'GET') {
+      return { rooms: [{ threadId: 'room_abc-123', mode: 'group', members: [{ botId: 'bot_1', slug: 'dev' }] }] };
+    }
+    if (path.startsWith('/api/threads/lane-1/messages') && method === 'GET') {
+      const replyTs = new Date(Date.now() - state.replyAgeMs).toISOString();
+      return [{
+        id: 'u1', timestamp: new Date(Date.parse(replyTs) - 1000).toISOString(),
+        message: { role: 'user', parts: [{ type: 'text', text: '请处理' }] },
+      }, {
+        id: state.replyId, timestamp: replyTs,
+        message: { role: 'assistant', parts: [{ type: 'text', text: replyText }] },
+        metadata: { botAuthor: { botId: 'bot_1', slug: 'dev' } },
+      }];
+    }
+    if (path.startsWith('/api/threads/room_abc-123/messages') && method === 'GET') {
+      const messages = state.forwarded
+        ? [{ id: 'f1', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'assistant', parts: [{ type: 'text', text: 'forwarded' }] }, metadata: { botAuthor: { botId: 'bot_1', slug: 'dev' } } }]
+        : [];
+      return { messages, total: messages.length, offset: 0, limit: 100, hasMore: false };
+    }
+    if (path === '/api/rooms/room_abc-123/post' && method === 'POST') {
+      posts.push(JSON.parse(init.body));
+      return { ok: true };
+    }
+    return { rooms: [] };
+  };
+  return { apiFetch, calls, posts, state };
+}
+
+test('report-guard B-lite: default off makes no API calls; enabled reminds once with dedupe and cooldown', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-rg-'));
+  try {
+    const mkSvc = (apiFetch) => createWatchdogService({
+      home, platform: 'linux', scriptPath: '/tmp/room-watchdog.py', python: 'python3',
+      spawn: () => makeFakeChild({ stdout: 'WATCHDOG_RESULT {"rooms":{"mode":"all","count":0,"targets":[],"skipped":[]}}\n' }),
+      apiFetch,
+    });
+
+    // 1) 默认关闭：reportGuard 默认 false，不发任何 API 请求
+    const f0 = makeReportGuardFixture();
+    const svc0 = mkSvc(f0.apiFetch);
+    assert.equal(svc0.getConfig().reportGuard, false);
+    await svc0.runNow();
+    await svc0.whenIdle();
+    assert.equal(f0.calls.length, 0, 'reportGuard=false must not issue requests');
+    assert.equal(f0.posts.length, 0);
+    svc0.dispose();
+
+    // 2) 开启：判定未转发 → 发一条短提醒（@dev，不复制正文）
+    const f1 = makeReportGuardFixture();
+    const svc1 = mkSvc(f1.apiFetch);
+    const saved = await svc1.saveConfig({ enabled: true, intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: true });
+    assert.equal(saved.ok, true);
+    await svc1.runNow();
+    await svc1.whenIdle();
+    assert.equal(f1.posts.length, 1, 'one reminder for the unforwarded reply');
+    assert.match(f1.posts[0].text, /@dev/);
+    assert.match(f1.posts[0].text, /alma room post room_abc-123/);
+    assert.ok(!f1.posts[0].text.includes('SECRET-REPORT-BODY'), 'reminder must not copy the report body');
+    const stateFile = JSON.parse(readFileSync(join(home, '.config', 'alma', 'room-watchdog-plugin-state.json'), 'utf8'));
+    assert.ok(Array.isArray(stateFile.unforwardedSeen) && stateFile.unforwardedSeen.some(x => x.key === 'lane-1:m1'), 'dedupe key stored');
+    const lastExit = (await svc1.status()).lastExitCode;
+    assert.equal(lastExit, 0, 'guard must not alter lastExitCode');
+
+    // 3) 同一回复再巡检 → 去重键生效，不再提醒
+    await svc1.runNow();
+    await svc1.whenIdle();
+    assert.equal(f1.posts.length, 1, 'dedupe key prevents repeat reminder');
+
+    // 4) 新回复（新 key）但同一 bot 冷却 15 分钟 → 不再提醒
+    f1.state.replyId = 'm2';
+    await svc1.runNow();
+    await svc1.whenIdle();
+    assert.equal(f1.posts.length, 1, 'per-bot cooldown blocks a second reminder');
+    svc1.dispose();
+
+    // 5) 已转发（房间内有该 bot 在窗口内发言）→ 不提醒
+    const f2 = makeReportGuardFixture({ forwarded: true });
+    const svc2 = mkSvc(f2.apiFetch);
+    await svc2.saveConfig({ enabled: true, intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: true });
+    // 清掉上次 state 里的冷却与去重，确保只测「已转发」
+    const stPath = join(home, '.config', 'alma', 'room-watchdog-plugin-state.json');
+    const st = JSON.parse(readFileSync(stPath, 'utf8'));
+    writeFileSync(stPath, JSON.stringify({ ...st, unforwardedSeen: [], lastRemindAt: {} }), 'utf8');
+    const svc2b = mkSvc(f2.apiFetch);
+    await svc2b.saveConfig({ enabled: true, intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: true });
+    await svc2b.runNow();
+    await svc2b.whenIdle();
+    assert.equal(f2.posts.length, 0, 'already forwarded reply must not be reminded');
+    svc2b.dispose();
+    svc2.dispose();
+
+    // 6) 网络失败静默降级：不阻塞巡检、不改 lastExitCode/lastError
+    const svc3 = mkSvc(async () => { throw new Error('api down'); });
+    await svc3.saveConfig({ enabled: true, intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: true });
+    await svc3.runNow();
+    await svc3.whenIdle();
+    const st3 = await svc3.status();
+    assert.equal(st3.lastExitCode, 0);
+    assert.equal(st3.lastError, null);
+    svc3.dispose();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('panel: watchdog settings dialog renders reportGuard checkbox and i18n key in zh/en', () => {
+  const env = createPanelEnv();
+  const { S, doc } = env;
+  assert.notEqual(S.t('wdCfgReportGuard'), 'wdCfgReportGuard');
+  S.state.lang = 'en';
+  assert.notEqual(S.t('wdCfgReportGuard'), 'wdCfgReportGuard');
+  S.state.lang = 'zh';
+  env.sandbox.window.OhMyAlma = {
+    isAlma: true,
+    request: async () => ({ ok: true, config: { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: true } }),
+  };
+  S.state.watchdog = {
+    loading: false, busy: false, acting: false, error: '', rooms: null,
+    data: { config: { enabled: true, intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, scopeRoots: [], rooms: [], reportGuard: true } },
+  };
+  env.sandbox.window.OMT_APP.openWatchdogConfigDialog();
+  const body = doc.getElementById('dialogBody').innerHTML;
+  assert.match(body, /id="wdCfgReportGuard" checked/, 'checkbox reflects saved reportGuard=true');
+  assert.match(body, /汇报转发兜底/);
 });

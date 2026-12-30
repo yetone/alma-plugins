@@ -5,6 +5,50 @@ All notable changes to **OhMyAlma** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-30
+
+### Added
+
+- **Report-forward insurance A+ (main path)**: `chat.system.transform` hook in `main.ts`
+  appends a verbatim-stable (no timestamps/counters, prompt-cache safe) directive to bot lane
+  threads' system prompt. Lane → room mapping is cached from `metadata.botLane.roomThreadId`
+  (prewarmed on activate, refreshed every 60 s, detail-confirmed), the hook is synchronous and
+  read-only with zero network calls, and conflicting mappings or failed refreshes with stale
+  cache degrade that lane to the generic directive (no concrete room ID). Disposed with the plugin.
+- **Report-forward insurance B-lite (default off)**: `reportGuard` boolean added to the watchdog
+  config schema (false by default, checkbox in the settings dialog with zh/en i18n). Each patrol
+  cycle, after spawning python, cross-checks each bot lane's last assistant text reply (turn
+  ended, age 180–900 s) against room messages; if the bot never posted in `[reply − 60 s, now]`
+  it posts a short `@slug` reminder (never copies the report body) to use `alma room post`.
+  Dedupe key `laneId:messageId` (200-entry `unforwardedSeen`) and 15-minute per-bot cooldown live
+  in the state file; at most one reminder per cycle; all network failures degrade silently and
+  never alter `lastExitCode`.
+
+### Changed
+
+- **Room watchdog merged into the main plugin**: `src/watchdog.mjs` now owns the recursive
+  `setTimeout` scheduler, config load/validate/atomic write, `python3` fallback chain, 90 s run
+  timeout with `SIGTERM` → `SIGKILL`, snapshot/log writing and env injection; `room-watchdog.py`
+  ships in the repository and no longer has any host-specific hardcoding (`WATCHDOG_SCOPE_ROOTS`,
+  `WATCHDOG_ROOM_IDS`, `WATCHDOG_ALMA_API`, `WATCHDOG_NATIVE_LOG`, `WATCHDOG_ALMA_DB`). The old
+  `POST /api/plugins/execute-command` bridge and `room-watchdog.*` command routes are removed;
+  `manifest.json` stays at 12 grants.
+- **Watchdog config schema**: `{enabled, intervalSec, silenceSec, cooldownSec, maxWakes,
+  scopeRoots, rooms}` (legacy `roomId` removed). `rooms: []` means patrol every group room
+  (`mode === "group" && members.length >= 2`); non-group rooms are skipped and logged. When every
+  selected room is filtered out the script logs `warn: all selected rooms skipped (non-group)` and
+  exits 0 instead of staying silent; an empty `WATCHDOG_SCOPE_ROOTS` also logs a real warning
+  while disabling scope filtering.
+- **Watchdog run snapshot**: the script emits a final stdout line `WATCHDOG_RESULT {"rooms":
+  {"mode","count","targets","skipped"}}`; the plugin parses it into the snapshot field
+  `targetRooms: {mode, count, targets, skipped} | null` (lists capped at 50; missing/broken lines
+  leave `null` and only log a warning). New RPC `watchdog.rooms` returns only group rooms with
+  `memberCount`.
+- **Watchdog settings dialog**: room selection is now a multi-select list (default "All rooms",
+  loaded from `watchdog.rooms`, with Select all / Clear, member count and Paused tag) plus a
+  `scopeRoots` textarea (one absolute path per line); the old `roomId` read-only/manual input is
+  gone.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

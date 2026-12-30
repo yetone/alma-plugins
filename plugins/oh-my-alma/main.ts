@@ -14,7 +14,37 @@ import { buildContextAlertTooltip, fmtContextK } from './src/context-water.mjs';
 import { parseHerdrTurnsFromFile } from './src/herdr-turns.mjs';
 import { getGreenStatus, saveGreenConfig, saveGreenRestore, toggleGreenMode } from './src/green-mode.mjs';
 import { readAntigravityDb } from './src/antigravity-db.mjs';
+import {
+  WATCHDOG_DEFAULT_CONFIG,
+  WATCHDOG_CONFIG_LIMITS,
+  WATCHDOG_ROOM_ID_RE,
+  WATCHDOG_SNAPSHOT_FIELDS,
+  normalizeWatchdogConfig,
+  validateWatchdogConfig,
+  pickWatchdogSnapshot,
+  classifyWatchdogState,
+  parseWatchdogLog,
+  parseWatchdogResult,
+  isGroupRoom,
+  filterGroupRooms,
+  createWatchdogService,
+} from './src/watchdog.mjs';
 import { ALL_THEMES, THEME_COLLECTIONS, findThemeByName, toPanelThemeItem } from './src/themes.mjs';
+export {
+  WATCHDOG_DEFAULT_CONFIG,
+  WATCHDOG_CONFIG_LIMITS,
+  WATCHDOG_ROOM_ID_RE,
+  WATCHDOG_SNAPSHOT_FIELDS,
+  normalizeWatchdogConfig,
+  validateWatchdogConfig,
+  pickWatchdogSnapshot,
+  classifyWatchdogState,
+  parseWatchdogLog,
+  parseWatchdogResult,
+  isGroupRoom,
+  filterGroupRooms,
+  createWatchdogService,
+};
 
 function fmtCompact(n: number) {
   const v = Number(n || 0);
@@ -32,6 +62,133 @@ function fmtUsd(usd: number, cur = 'USD', rate = 1) {
 const ALMA_API_BASE = `http://127.0.0.1:${process.env.ALMA_PORT || '23001'}`;
 const PANEL_STORAGE_KEYS = new Set(['oh-my-alma.uiState.v1']);
 const BUSINESS_UI_KEYS = ['currency', 'refreshSec', 'showBudgetStrip', 'defaultView'];
+
+// ===== 汇报转发保险 A+：给 bot lane 线程注入「收尾前必须 alma room post」的常驻指令 =====
+export const ROOM_LANE_TITLE_PREFIX = 'Room lane · ';
+const REPORT_FORWARD_REFRESH_MS = 60_000;
+
+// 跨轮逐字恒定（不含时间戳/计数/随机数），避免破坏 prompt cache
+export function buildReportForwardDirective(roomThreadId?: string | null) {
+  const rid = String(roomThreadId || '').trim();
+  const head = [
+    '【OhMyAlma 汇报转发保险】',
+    '若本轮输入以 `[Room` 开头 → 回复会自动转发到房间，不要再 alma room post。',
+  ];
+  if (rid) {
+    return head.concat(
+      `否则是子线程回报唤醒，房间收不到你的回复；收尾前必须先执行 \`alma room post ${rid} "<正文>"\` 把汇报发到房间（房间 ID：${rid}）。`
+    ).join('\n');
+  }
+  return head.concat(
+    '否则是子线程回报唤醒，房间收不到你的回复；收尾前必须先执行 `alma room post <房间ID> "<正文>"` 把汇报发到房间（房间 ID 见 system prompt 里的房间信息）。'
+  ).join('\n');
+}
+
+/**
+ * lane → room 映射缓存 + chat.system.transform 钩子：
+ * - 数据只信详情里的 metadata.botLane.roomThreadId；
+ * - 钩子内同步只读缓存，绝不发网络请求；
+ * - 映射冲突或刷新失败且已有旧缓存 → 该 lane 降级为通用文案。
+ */
+export function createReportForwardGuard(deps: { apiFetch?: (path: string, init?: RequestInit) => Promise<any>; logger?: any; refreshIntervalMs?: number } = {}) {
+  const apiFetch = deps.apiFetch || fetchAlmaApi;
+  const logger = deps.logger || {};
+  const refreshMs = Number(deps.refreshIntervalMs) > 0 ? Number(deps.refreshIntervalMs) : REPORT_FORWARD_REFRESH_MS;
+  const laneRoom = new Map<string, string>();
+  const degraded = new Set<string>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
+  let refreshing = false;
+
+  const warn = (msg: string) => {
+    try { logger?.warn?.(msg); } catch {}
+  };
+
+  async function refresh() {
+    if (disposed || refreshing) return { ok: false, skipped: true };
+    refreshing = true;
+    try {
+      const list = await apiFetch('/api/threads');
+      const threads: any[] = Array.isArray(list) ? list : (Array.isArray(list?.threads) ? list.threads : []);
+      const candidates = threads.filter(t => String(t?.title || '').startsWith(ROOM_LANE_TITLE_PREFIX));
+      const next = new Map<string, string>();
+      for (let i = 0; i < candidates.length; i += 4) {
+        await Promise.all(candidates.slice(i, i + 4).map(async t => {
+          const laneId = String(t?.id || '').trim();
+          if (!laneId) return;
+          try {
+            const detail = await apiFetch(`/api/threads/${encodeURIComponent(laneId)}`);
+            const roomThread = String(detail?.metadata?.botLane?.roomThreadId || '').trim();
+            if (roomThread) next.set(laneId, roomThread);
+          } catch (err: any) {
+            warn(`[OhMyAlma] report-forward lane detail failed (${laneId}): ${err?.message || err}`);
+          }
+        }));
+      }
+      for (const [laneId, roomThread] of next) {
+        const prev = laneRoom.get(laneId);
+        if (prev && prev !== roomThread) {
+          degraded.add(laneId);
+          warn(`[OhMyAlma] report-forward lane ${laneId} mapping conflict (${prev} -> ${roomThread}); degrade to generic directive`);
+        }
+      }
+      for (const laneId of [...degraded]) {
+        if (!next.has(laneId)) degraded.delete(laneId);
+      }
+      laneRoom.clear();
+      for (const [k, v] of next) laneRoom.set(k, v);
+      return { ok: true, count: laneRoom.size };
+    } catch (err: any) {
+      warn(`[OhMyAlma] report-forward refresh failed: ${err?.message || err}`);
+      if (laneRoom.size > 0) {
+        for (const laneId of laneRoom.keys()) degraded.add(laneId);
+        warn(`[OhMyAlma] report-forward refresh failed with ${laneRoom.size} cached lane(s); degrade to generic directive`);
+      }
+      return { ok: false, error: err?.message || String(err) };
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  // 同步只读缓存；仅对已知 bot lane 线程生效
+  function handle(input: any, output: any) {
+    if (!input || !output) return;
+    const threadId = String(input?.threadId || '').trim();
+    if (!threadId) return;
+    if (!laneRoom.has(threadId) && !degraded.has(threadId)) return;
+    const roomThread = degraded.has(threadId) ? '' : laneRoom.get(threadId);
+    const directive = buildReportForwardDirective(roomThread);
+    const base = typeof output.systemPrompt === 'string'
+      ? output.systemPrompt
+      : (typeof input.systemPrompt === 'string' ? input.systemPrompt : '');
+    if (base.includes(directive)) return;
+    output.systemPrompt = base ? `${base}\n\n${directive}` : directive;
+  }
+
+  function start() {
+    if (timer || disposed) return;
+    timer = setInterval(() => { void refresh(); }, refreshMs);
+    timer.unref?.();
+  }
+
+  function stop() {
+    disposed = true;
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  return {
+    refresh,
+    handle,
+    start,
+    stop,
+    getLaneRoomId: (laneId: string) => (degraded.has(laneId) ? '' : (laneRoom.get(laneId) || '')),
+    isDegraded: (laneId: string) => degraded.has(laneId),
+    size: () => laneRoom.size,
+  };
+}
 
 // 与 @ui 重绘的 assets/icon.svg / panel/icons.js 品牌矢量保持一致（单色 currentColor 适配状态栏）
 const TOOLBAR_ICON_SVG =
@@ -576,362 +733,7 @@ export function createWorkspaceOpenHandler(deps: WorkspaceOpenDeps = {}) {
   };
 }
 
-export interface WatchdogDeps {
-  apiFetch?: (path: string, init?: RequestInit) => Promise<any>;
-  home?: string;
-  readFile?: (p: string) => string;
-  exists?: (p: string) => boolean;
-  spawn?: typeof nodeSpawn;
-  platform?: string;
-  context?: any;
-}
 
-const WATCHDOG_PLUGIN_ID = 'room-watchdog';
-const WATCHDOG_LOG_LIMIT = 20;
-const WATCHDOG_SNAPSHOT_FIELDS = [
-  'pluginId', 'enabled', 'paused', 'running', 'cycles', 'lastRunAt',
-  'lastExitCode', 'lastDurationMs', 'lastError', 'scriptPath', 'python',
-  'launchAgentActive', 'config',
-] as const;
-
-export interface WatchdogConfig {
-  intervalSec: number;
-  silenceSec: number;
-  cooldownSec: number;
-  maxWakes: number;
-  roomId: string;
-}
-
-export const WATCHDOG_DEFAULT_CONFIG: WatchdogConfig = {
-  intervalSec: 120,
-  silenceSec: 720,
-  cooldownSec: 1800,
-  maxWakes: 2,
-  // 房间 ID 因环境而异，仓库默认留空（未配置）；本地由插件配置/环境变量提供
-  roomId: '',
-};
-
-export const WATCHDOG_CONFIG_LIMITS = {
-  intervalSec: { min: 30, max: 3600 },
-  silenceSec: { min: 60, max: 86400 },
-  cooldownSec: { min: 0, max: 86400 },
-  maxWakes: { min: 1, max: 10 },
-} as const;
-
-export const WATCHDOG_ROOM_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
-
-/** 宽松归一化：越界钳制、缺失回退（用于 status 兜底读取配置文件/插件上报） */
-export function normalizeWatchdogConfig(raw: any, defaults: WatchdogConfig = WATCHDOG_DEFAULT_CONFIG): WatchdogConfig {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const out: any = {};
-  for (const key of ['intervalSec', 'silenceSec', 'cooldownSec', 'maxWakes'] as const) {
-    const v = Number(src[key]);
-    const { min, max } = WATCHDOG_CONFIG_LIMITS[key];
-    out[key] = src[key] === undefined || src[key] === null || src[key] === '' || !Number.isFinite(v)
-      ? defaults[key]
-      : Math.min(max, Math.max(min, Math.round(v)));
-  }
-  const roomRaw = typeof src.roomId === 'string' ? src.roomId.trim() : '';
-  out.roomId = WATCHDOG_ROOM_ID_RE.test(roomRaw) ? roomRaw : defaults.roomId;
-  return out as WatchdogConfig;
-}
-
-/** 严格校验：越界/非数字直接拒绝，整数强制取整（用于保存配置） */
-export function validateWatchdogConfig(raw: any): { ok: boolean; config?: WatchdogConfig; error?: string } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'config must be an object' };
-  }
-  const out: any = {};
-  for (const key of ['intervalSec', 'silenceSec', 'cooldownSec', 'maxWakes'] as const) {
-    const rawVal = raw[key];
-    const n = typeof rawVal === 'number' ? rawVal : Number(rawVal);
-    const { min, max } = WATCHDOG_CONFIG_LIMITS[key];
-    if (rawVal === undefined || rawVal === null || rawVal === '' || !Number.isFinite(n)) {
-      return { ok: false, error: `${key} must be an integer within ${min}-${max}` };
-    }
-    const v = Math.round(n);
-    if (v < min || v > max) {
-      return { ok: false, error: `${key} out of range: ${v} not in ${min}-${max}` };
-    }
-    out[key] = v;
-  }
-  const roomRaw = raw.roomId === undefined || raw.roomId === null ? '' : raw.roomId;
-  if (typeof roomRaw !== 'string') {
-    return { ok: false, error: 'roomId must be a string' };
-  }
-  const roomTrim = roomRaw.trim();
-  // 空字符串表示未配置（仓库默认），非空必须符合房间 ID 规则
-  if (roomTrim !== '' && !WATCHDOG_ROOM_ID_RE.test(roomTrim)) {
-    return { ok: false, error: 'roomId must match /^[A-Za-z0-9_-]{6,64}$/' };
-  }
-  out.roomId = roomTrim;
-  return { ok: true, config: out as WatchdogConfig };
-}
-
-function watchdogPaths(home: string) {
-  const base = join(home, '.config', 'alma');
-  return {
-    statePath: join(base, 'room-watchdog-plugin-state.json'),
-    configPath: join(base, 'room-watchdog-config.json'),
-    logPaths: [
-      join(base, 'logs', 'room-watchdog-plugin.log'),
-      join(base, 'logs', 'room-watchdog.log'),
-    ],
-    pluginDir: join(base, 'plugins', WATCHDOG_PLUGIN_ID),
-  };
-}
-
-export function pickWatchdogSnapshot(raw: any): Record<string, any> {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const nested = src.state && typeof src.state === 'object' && !Array.isArray(src.state) ? src.state : {};
-  const out: Record<string, any> = {};
-  for (const key of WATCHDOG_SNAPSHOT_FIELDS) {
-    if (src[key] !== undefined) out[key] = src[key];
-    else if (nested[key] !== undefined) out[key] = nested[key];
-  }
-  return out;
-}
-
-export function classifyWatchdogState(input: any): string {
-  const v = input || {};
-  if (!v.installed) return 'missing';
-  if (!v.enabled) return 'disabled';
-  if (v.lastError || (typeof v.lastExitCode === 'number' && v.lastExitCode !== 0)) return 'error';
-  if (v.paused) return 'paused';
-  if (v.running) return 'running';
-  return 'on';
-}
-
-export function parseWatchdogLog(text: string, limit = WATCHDOG_LOG_LIMIT): Array<{ time: string; text: string; level: string }> {
-  const lines = String(text || '')
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(Boolean);
-  const tail = lines.slice(-Math.max(1, limit));
-  return tail.map(line => {
-    let time = '';
-    let body = line;
-    const m = /^(\d{4}-\d{2}-\d{2}[ T])?(\d{2}:\d{2}:\d{2})\s+(.*)$/.exec(line);
-    if (m) {
-      time = m[2];
-      body = m[3];
-    }
-    if (body.length > 400) body = `${body.slice(0, 400)}…`;
-    const level = /\b(error|err|fail(?:ed|ure)?|exception|traceback|fatal)\b/i.test(body)
-      ? 'err'
-      : /\b(warn(?:ing)?|timeout alert|fuse tripped|skip:|cooldown)\b/i.test(body)
-        ? 'warn'
-        : '';
-    return { time, text: body, level };
-  });
-}
-
-/**
- * room-watchdog 独立插件的状态桥：
- * - 优先 POST /api/plugins/execute-command (room-watchdog.status)；
- * - execute-command 不可用（插件未加载/未实现命令）时降级读快照文件 + GET /api/plugins；
- * - 日志读 ~/.config/alma/logs/room-watchdog-plugin.log，兜底 room-watchdog.log；
- * - 插件未安装/未启用分别映射为 missing / disabled，不抛错。
- */
-export function createWatchdogService(deps: WatchdogDeps = {}) {
-  const home = deps.home || homedir();
-  const apiFetch = deps.apiFetch || fetchAlmaApi;
-  const readFile = deps.readFile || ((p: string) => readFileSync(p, 'utf8'));
-  const exists = deps.exists || existsSync;
-  const spawnFn = deps.spawn || nodeSpawn;
-  const platform = deps.platform || process.platform;
-  const ctx = deps.context || {};
-  const paths = watchdogPaths(home);
-
-  async function status() {
-    const errors: Array<{ step: string; error: string }> = [];
-    let plugin: any = null;
-    try {
-      const list = await apiFetch('/api/plugins');
-      if (Array.isArray(list)) plugin = list.find((p: any) => p && p.id === WATCHDOG_PLUGIN_ID) || null;
-      else errors.push({ step: 'GET /api/plugins', error: 'unexpected_response' });
-    } catch (err: any) {
-      errors.push({ step: 'GET /api/plugins', error: err?.message || String(err) });
-    }
-
-    let commandResult: Record<string, any> | null = null;
-    let commandAvailable = false;
-    let commandError = '';
-    try {
-      const r = await apiFetch('/api/plugins/execute-command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ commandId: `${WATCHDOG_PLUGIN_ID}.status`, args: [] }),
-      });
-      if (r && typeof r === 'object' && !r.error && r.ok !== false) {
-        const payload = (r.result && typeof r.result === 'object') ? r.result : r;
-        const picked = pickWatchdogSnapshot(payload);
-        if (Object.keys(picked).length > 0) {
-          commandResult = picked;
-          commandAvailable = true;
-        }
-      } else if (r && typeof r === 'object' && r.error) {
-        commandError = String(r.error);
-      }
-    } catch (err: any) {
-      commandError = err?.message || String(err);
-    }
-
-    let snapshot: Record<string, any> | null = null;
-    if (exists(paths.statePath)) {
-      try {
-        snapshot = pickWatchdogSnapshot(JSON.parse(readFile(paths.statePath)));
-      } catch (err: any) {
-        errors.push({ step: 'read state snapshot', error: err?.message || String(err) });
-      }
-    }
-
-    const merged: Record<string, any> = { ...(snapshot || {}), ...(commandResult || {}) };
-    // 配置：优先用插件 status 上报的 config；缺失时只读配置文件兜底，损坏/越界回退并钳制
-    let configRaw: any = merged.config;
-    if (!configRaw || typeof configRaw !== 'object' || Array.isArray(configRaw)) {
-      configRaw = null;
-      if (exists(paths.configPath)) {
-        try {
-          configRaw = JSON.parse(readFile(paths.configPath));
-        } catch (err: any) {
-          errors.push({ step: 'read config', error: err?.message || String(err) });
-        }
-      }
-    }
-    const config = normalizeWatchdogConfig(configRaw);
-    const installed = Boolean(plugin) || commandAvailable;
-    const enabled = installed && (plugin ? plugin.enabled !== false : merged.enabled !== false);
-    const paused = Boolean(merged.paused);
-    const running = Boolean(merged.running);
-    const lastError = merged.lastError ? String(merged.lastError) : null;
-    const lastExitCode = typeof merged.lastExitCode === 'number' ? merged.lastExitCode : null;
-    const state = classifyWatchdogState({ installed, enabled, paused, running, lastError, lastExitCode });
-    // 旧 LaunchAgent 的 plist 仍在磁盘：下次登录会与插件重复巡检（插件未上报时由桥接侧兜底探测）
-    let launchAgentActive = merged.launchAgentActive === true;
-    if (merged.launchAgentActive === undefined) {
-      try {
-        launchAgentActive = exists(join(home, 'Library', 'LaunchAgents', 'com.alma.room-watchdog.plist'));
-      } catch {}
-    }
-
-    let logPath = '';
-    let logText = '';
-    for (const p of paths.logPaths) {
-      if (!exists(p)) continue;
-      try {
-        const t = readFile(p);
-        logPath = p;
-        logText = t;
-        if (String(t).trim()) break;
-      } catch {}
-    }
-    const logLines = parseWatchdogLog(logText, WATCHDOG_LOG_LIMIT);
-
-    const numOrNull = (v: any) => (v == null ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
-    return {
-      ok: true,
-      pluginId: WATCHDOG_PLUGIN_ID,
-      installed,
-      enabled,
-      paused,
-      running,
-      state,
-      cycles: numOrNull(merged.cycles),
-      lastRunAt: merged.lastRunAt == null ? null : merged.lastRunAt,
-      lastExitCode,
-      lastDurationMs: numOrNull(merged.lastDurationMs),
-      lastError,
-      scriptPath: merged.scriptPath ? String(merged.scriptPath) : null,
-      python: merged.python ? String(merged.python) : null,
-      launchAgentActive,
-      config,
-      logPath: logPath || paths.logPaths[0],
-      logLines,
-      commandAvailable,
-      commandError: commandError || null,
-      degraded: !commandAvailable,
-      pluginFound: Boolean(plugin),
-      errors,
-    };
-  }
-
-  async function toggle(enabled: boolean) {
-    const want = Boolean(enabled);
-    const action = want ? 'enable' : 'disable';
-    try {
-      await apiFetch(`/api/plugins/${WATCHDOG_PLUGIN_ID}/${action}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      });
-    } catch (err: any) {
-      return { ok: false, error: err?.message || String(err), action };
-    }
-    const st = await status();
-    return { ok: true, enabled: want, action, status: st };
-  }
-
-  async function runNow() {
-    try {
-      const r = await apiFetch('/api/plugins/execute-command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ commandId: `${WATCHDOG_PLUGIN_ID}.run-now`, args: [] }),
-      });
-      if (r && typeof r === 'object' && r.error) return { ok: false, error: String(r.error) };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || String(err) };
-    }
-    const st = await status();
-    return { ok: true, status: st };
-  }
-
-  async function saveConfig(cfg: any) {
-    const checked = validateWatchdogConfig(cfg);
-    if (!checked.ok) return { ok: false, error: checked.error || 'invalid config' };
-    try {
-      const r = await apiFetch('/api/plugins/execute-command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ commandId: `${WATCHDOG_PLUGIN_ID}.config.save`, args: [checked.config] }),
-      });
-      if (!r || typeof r !== 'object') return { ok: false, error: 'empty response' };
-      if (r.error) return { ok: false, error: String(r.error) };
-      const payload = (r.result && typeof r.result === 'object') ? r.result : r;
-      if (payload.ok === false) return { ok: false, error: String(payload.error || 'save failed') };
-      const saved = payload.config && typeof payload.config === 'object'
-        ? normalizeWatchdogConfig(payload.config)
-        : (checked.config as WatchdogConfig);
-      return { ok: true, config: saved };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || String(err) };
-    }
-  }
-
-  async function openLog() {
-    const p = paths.logPaths.find(x => exists(x)) || paths.logPaths[0];
-    if (platform === 'darwin') {
-      try {
-        const child = spawnFn('open', [p], { detached: true, stdio: 'ignore' });
-        child?.unref?.();
-        return { ok: true, path: p };
-      } catch (err: any) {
-        return { ok: false, path: p, error: err?.message || String(err) };
-      }
-    }
-    const openExternal = typeof ctx.ui?.openExternal === 'function' ? ctx.ui.openExternal.bind(ctx.ui) : null;
-    if (!openExternal) return { ok: false, path: p, error: `unsupported platform: ${platform}` };
-    try {
-      const opened = await openExternal(pathToFileURL(p).href);
-      return opened === false ? { ok: false, path: p, error: 'openExternal returned false' } : { ok: true, path: p };
-    } catch (err: any) {
-      return { ok: false, path: p, error: err?.message || String(err) };
-    }
-  }
-
-  return { status, toggle, runNow, saveConfig, openLog, paths };
-}
 
 export async function activate(context: any) {
   const cacheDir =
@@ -1271,8 +1073,10 @@ export async function activate(context: any) {
   // 注册全部 RPC 处理器
   // 主题切换 Latest-Wins 串行队列（高频连点时仅执行最新目标）
   const themeQueue = createLatestWinsQueue();
-  // room-watchdog 独立插件状态桥（execute-command 不可用时降级读快照 + /api/plugins）
+  // room-watchdog 已并入主插件：内嵌调度器直连，不再桥接独立插件
   const watchdogService = createWatchdogService({ context, apiFetch: fetchAlmaApi });
+  // 汇报转发保险 A+：lane → room 映射缓存 + system prompt 注入钩子
+  const reportForwardGuard = createReportForwardGuard({ apiFetch: fetchAlmaApi, logger: context.logger });
 
   const rpcHandlers: Record<string, (input: any) => Promise<any>> = {
     'telemetry.attach': async (input) => {
@@ -1643,6 +1447,7 @@ export async function activate(context: any) {
     'watchdog.runNow': async () => watchdogService.runNow(),
     'watchdog.saveConfig': async (input) => watchdogService.saveConfig(input),
     'watchdog.openLog': async () => watchdogService.openLog(),
+    'watchdog.rooms': async () => watchdogService.rooms(),
   };
 
   // 面板消息总线（分键写入 context.storage.local，消除整包读写竞态）
@@ -1813,8 +1618,14 @@ export async function activate(context: any) {
     }
   });
   const modelsChangeSub = context.events.on('provider.models.transform', () => scheduleChatRefresh(true));
+  // 同步只读缓存，不 await、不发请求
+  const systemTransformSub = context.events.on('chat.system.transform', (input: any, output: any) => {
+    reportForwardGuard.handle(input, output);
+  });
   const quitSub = context.events.on('app.willQuit', () => {
     disposed = true;
+    reportForwardGuard.stop();
+    watchdogService.dispose();
     scanner.dispose?.();
     scanner.saveCheckpoint();
   });
@@ -1845,16 +1656,21 @@ export async function activate(context: any) {
   updateStatusBar();
   restartScanTimer();
   void refreshHerdrCatalog();
+  watchdogService.activate();
+  void reportForwardGuard.refresh();
+  reportForwardGuard.start();
   initialScanTimer = setTimeout(() => {
     initialScanTimer = null;
     void runScan(true, false);
   }, 50);
 
-  context.logger?.info?.(`OhMyAlma v1.1.0 activated (cache: ${cacheDir}, cachedRecords: ${scanner.getRecords().length})`);
+  context.logger?.info?.(`OhMyAlma v1.2.0 activated (cache: ${cacheDir}, cachedRecords: ${scanner.getRecords().length})`);
 
   return {
     dispose() {
       disposed = true;
+      watchdogService.dispose();
+      reportForwardGuard.stop();
       if (scanTimer) clearInterval(scanTimer);
       if (initialScanTimer) clearTimeout(initialScanTimer);
       if (chatRefreshTimer) clearTimeout(chatRefreshTimer);
@@ -1873,6 +1689,7 @@ export async function activate(context: any) {
       subagentDoneSub?.dispose?.();
       threadActSub?.dispose?.();
       modelsChangeSub?.dispose?.();
+      systemTransformSub?.dispose?.();
       quitSub?.dispose?.();
       themeChangeSub?.dispose?.();
       settingsSub?.dispose?.();

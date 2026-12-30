@@ -1,6 +1,6 @@
 {
   "name": "oh-my-alma",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
   "type": "module",
   "description": "Liquid Glass AI Token, live tok/s & cost monitor (Alma + local AI CLIs) + 16 themes (6 Inkstone + 10 Texzi Origami Glass) for Alma.",

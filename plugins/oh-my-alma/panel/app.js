@@ -828,7 +828,7 @@
     });
   }
 
-  // ===== 定时巡检（room-watchdog 独立插件）=====
+  // ===== 定时巡检（room-watchdog 内嵌调度器）=====
   function refreshWatchdogStatus() {
     if (!S.hasHostBridge()) return Promise.resolve(null);
     const wd = S.state.watchdog;
@@ -925,7 +925,7 @@
     }).catch(err => showToast(S.t('wdOpenLogFail') + (err?.message || String(err))));
   }
 
-  // 巡检设置：4 个数值字段（分钟类在 UI 换算为分钟）+ 房间 ID 默认只读、「高级」展开手填
+  // 巡检设置：4 个数值字段（分钟类在 UI 换算为分钟）+ 房间多选列表（默认全部群聊房间）+ 巡检范围 scopeRoots
   const WD_CFG_FIELDS = [
     { key: 'intervalSec', id: 'wdCfgInterval', min: 30, max: 3600, scale: 1, def: 120, step: 10, labelKey: 'wdCfgInterval', unitKey: 'wdCfgUnitSec' },
     { key: 'silenceSec', id: 'wdCfgSilence', min: 1, max: 1440, scale: 60, def: 12, step: 1, labelKey: 'wdCfgSilence', unitKey: 'wdCfgUnitMin' },
@@ -933,26 +933,32 @@
     { key: 'maxWakes', id: 'wdCfgMaxWakes', min: 1, max: 10, scale: 1, def: 2, step: 1, labelKey: 'wdCfgMaxWakes', unitKey: 'wdCfgUnitTimes' }
   ];
   const WD_ROOM_RE = /^[A-Za-z0-9_-]{6,64}$/;
+  const WD_SCOPE_ABS_RE = /^(\/|[A-Za-z]:[\\/])/;
 
   function openWatchdogConfigDialog() {
     if (!S.hasHostBridge()) { showToast(S.t('greenBridgeRequired')); return; }
 
     const build = raw => {
       const cur = {
+        enabled: raw?.enabled !== false,
         intervalSec: Number(raw?.intervalSec) || 120,
         silenceSec: Number(raw?.silenceSec) || 720,
         cooldownSec: Number.isFinite(Number(raw?.cooldownSec)) ? Number(raw.cooldownSec) : 1800,
         maxWakes: Number(raw?.maxWakes) || 2,
-        roomId: typeof raw?.roomId === 'string' ? raw.roomId.trim() : ''
+        scopeRoots: Array.isArray(raw?.scopeRoots) ? raw.scopeRoots.filter(x => typeof x === 'string') : [],
+        rooms: Array.isArray(raw?.rooms) ? raw.rooms.filter(x => typeof x === 'string' && WD_ROOM_RE.test(x)) : [],
+        reportGuard: raw?.reportGuard === true
       };
-      const roomShown = cur.roomId || S.t('wdCfgRoomUnset');
+      const allRooms = cur.rooms.length === 0;
+      const selected = new Set(cur.rooms);
+      let roomList = Array.isArray(S.state.watchdog?.rooms) ? S.state.watchdog.rooms : null;
 
       const rowsHtml = WD_CFG_FIELDS.map(f => {
         const uiVal = Math.round(cur[f.key] / f.scale);
         return `<div class="green-cfg-row" data-wd-field="${f.key}">` +
           `<div class="green-cfg-row-hd">` +
             `<span>${S.escHtml(S.t(f.labelKey))}</span>` +
-            `<span class="wd-cfg-err" data-wd-err="${f.key}" style="color:var(--danger);font-size:10.5px" hidden></span>` +
+            `<span class="wd-cfg-err" data-wd-err="${f.key}" hidden></span>` +
           `</div>` +
           `<div class="green-cfg-num-wrap">` +
             `<input type="number" class="green-cfg-num" id="${f.id}" min="${f.min}" max="${f.max}" step="${f.step}" value="${uiVal}" inputmode="numeric">` +
@@ -963,28 +969,54 @@
       }).join('');
 
       const roomRow =
-        `<div class="green-cfg-row" data-wd-field="roomId">` +
+        `<div class="green-cfg-row" data-wd-field="rooms">` +
           `<div class="green-cfg-row-hd">` +
             `<span>${S.escHtml(S.t('wdCfgRoom'))}</span>` +
-            `<span class="wd-cfg-err" data-wd-err="roomId" style="color:var(--danger);font-size:10.5px" hidden></span>` +
+            `<span class="wd-cfg-err" data-wd-err="rooms" hidden></span>` +
+            `<span class="wd-room-tools" id="wdCfgRoomsTools" hidden>` +
+              `<button type="button" class="btn btn-sm" id="wdCfgRoomsSelAll">${S.escHtml(S.t('wdCfgRoomsSelAll'))}</button>` +
+              `<button type="button" class="btn btn-sm" id="wdCfgRoomsClear">${S.escHtml(S.t('wdCfgRoomsClear'))}</button>` +
+            `</span>` +
           `</div>` +
-          `<div style="display:flex;align-items:center;gap:8px;min-width:0">` +
-            `<span class="green-cfg-txt" id="wdCfgRoomCur" style="flex:0 1 auto;display:inline-flex;align-items:center" title="${S.escHtml(roomShown)}">${S.escHtml(roomShown)}</span>` +
-            `<button type="button" class="btn btn-sm" id="wdCfgRoomAdvBtn" aria-expanded="false">${S.escHtml(S.t('wdCfgRoomAdvanced'))}</button>` +
+          `<label class="wd-room-item wd-room-all" for="wdCfgRoomsAll">` +
+            `<input type="checkbox" id="wdCfgRoomsAll"${allRooms ? ' checked' : ''}>` +
+            `<span class="wd-room-name">${S.escHtml(S.t('wdCfgRoomsAll'))}</span>` +
+            `<span class="wd-room-meta">${S.escHtml(S.t('wdCfgRoomsAllMeta'))}</span>` +
+          `</label>` +
+          `<div class="wd-room-list" id="wdCfgRoomList" hidden></div>` +
+          `<div class="wd-room-note" id="wdCfgRoomsLoading" hidden>${S.escHtml(S.t('wdCfgRoomsLoading'))}</div>` +
+          `<div class="wd-room-note" id="wdCfgRoomsEmpty" hidden>${S.escHtml(S.t('wdCfgRoomsEmpty'))}</div>` +
+          `<div class="wd-room-note is-err" id="wdCfgRoomsErr" hidden>` +
+            `${S.escHtml(S.t('wdCfgRoomsErr'))}<span id="wdCfgRoomsErrMsg"></span>` +
+            `<button type="button" class="btn btn-sm" id="wdCfgRoomsRetry">${S.escHtml(S.t('wdCfgRoomsRetry'))}</button>` +
           `</div>` +
-          `<div class="green-cfg-num-unit">${S.escHtml(S.t('wdCfgRoomDefaultHint'))}</div>` +
-          `<div id="wdCfgRoomEdit" hidden>` +
-            `<input type="text" class="green-cfg-txt" id="wdCfgRoomId" value="${S.escHtml(cur.roomId)}" maxlength="64" pattern="[A-Za-z0-9_-]{6,64}" spellcheck="false" autocomplete="off">` +
+        `</div>`;
+
+      const scopeRow =
+        `<div class="green-cfg-row" data-wd-field="scopeRoots">` +
+          `<div class="green-cfg-row-hd">` +
+            `<span>${S.escHtml(S.t('wdCfgScopeRoots'))}</span>` +
+            `<span class="wd-cfg-err" data-wd-err="scopeRoots" hidden></span>` +
           `</div>` +
+          `<textarea class="green-cfg-txt" id="wdCfgScopeRoots" rows="2" spellcheck="false" autocomplete="off">${S.escHtml(cur.scopeRoots.join('\n'))}</textarea>` +
+          `<div class="green-cfg-num-unit">${S.escHtml(S.t('wdCfgScopeRootsHint'))}</div>` +
+        `</div>`;
+
+      const reportGuardRow =
+        `<div class="green-cfg-row" data-wd-field="reportGuard">` +
+          `<label class="wd-room-item" for="wdCfgReportGuard">` +
+            `<input type="checkbox" id="wdCfgReportGuard"${cur.reportGuard ? ' checked' : ''}>` +
+            `<span class="wd-room-name">${S.escHtml(S.t('wdCfgReportGuard'))}</span>` +
+          `</label>` +
         `</div>`;
 
       const bodyHtml =
         `<div id="wdCfgErr" class="green-notice is-err" hidden style="margin-bottom:8px"></div>` +
-        `<div class="green-cfg-list">${rowsHtml}${roomRow}</div>`;
+        `<div class="green-cfg-list">${rowsHtml}${roomRow}${scopeRow}${reportGuardRow}</div>`;
 
       const collect = () => {
         const errors = {};
-        const cfg = {};
+        const cfg = { enabled: cur.enabled };
         WD_CFG_FIELDS.forEach(f => {
           const el = document.getElementById(f.id);
           const rawStr = String(el?.value ?? '').trim();
@@ -999,17 +1031,32 @@
           }
           cfg[f.key] = n * f.scale;
         });
-        const roomEl = document.getElementById('wdCfgRoomId');
-        const roomRaw = String(roomEl?.value ?? '').trim();
-        if (roomRaw === '') errors.roomId = S.t('wdCfgRoomNeed');
-        else if (!WD_ROOM_RE.test(roomRaw)) errors.roomId = S.t('wdCfgRoomErr');
-        else cfg.roomId = roomRaw;
+        const allEl = document.getElementById('wdCfgRoomsAll');
+        const isAll = allEl ? Boolean(allEl.checked) : true;
+        if (isAll) {
+          cfg.rooms = [];
+        } else {
+          let rooms = [];
+          try {
+            const boxes = Array.from(document.querySelectorAll('#wdCfgRoomList .wd-room-cb:checked') || []);
+            rooms = boxes.map(b => String(b.value || '')).filter(v => WD_ROOM_RE.test(v));
+          } catch {}
+          if (rooms.length === 0) rooms = [...selected].filter(v => WD_ROOM_RE.test(v));
+          if (rooms.length === 0) errors.rooms = S.t('wdCfgRoomsNeed');
+          else cfg.rooms = rooms;
+        }
+        const scopeEl = document.getElementById('wdCfgScopeRoots');
+        const scopeLines = String(scopeEl?.value ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const scopeBad = scopeLines.filter(s => !WD_SCOPE_ABS_RE.test(s));
+        if (scopeBad.length > 0) errors.scopeRoots = S.t('wdCfgScopeErr');
+        else cfg.scopeRoots = scopeLines;
+        cfg.reportGuard = Boolean(document.getElementById('wdCfgReportGuard')?.checked);
         return { ok: Object.keys(errors).length === 0, cfg, errors };
       };
 
       const refresh = () => {
         const res = collect();
-        [...WD_CFG_FIELDS, { key: 'roomId', id: 'wdCfgRoomId' }].forEach(f => {
+        [...WD_CFG_FIELDS, { key: 'rooms', id: 'wdCfgRoomsAll' }, { key: 'scopeRoots', id: 'wdCfgScopeRoots' }].forEach(f => {
           const msg = res.errors[f.key] || '';
           const errEl = document.querySelector(`#dialogBody [data-wd-err="${f.key}"]`);
           if (errEl) {
@@ -1017,11 +1064,75 @@
             errEl.hidden = !msg;
           }
           const inp = document.getElementById(f.id);
-          if (inp?.classList) inp.classList.toggle('is-invalid', Boolean(msg));
+          if (inp?.classList && f.key !== 'rooms') inp.classList.toggle('is-invalid', Boolean(msg));
         });
         const saveBtn = document.querySelector('#dialogActions .btn-primary');
         if (saveBtn) saveBtn.disabled = !res.ok;
         return res;
+      };
+
+      const renderRoomList = list => {
+        const listEl = document.getElementById('wdCfgRoomList');
+        if (!listEl) return;
+        const rows = (Array.isArray(list) ? list : []).map(r => {
+          const id = String(r?.id || '');
+          const checked = selected.has(id);
+          const meta = String(S.t('wdCfgRoomsMembers')).replace('{n}', String(Number(r?.memberCount) || 0));
+          return `<label class="wd-room-item${checked ? ' is-checked' : ''}" data-room-id="${S.escHtml(id)}">` +
+            `<input type="checkbox" class="wd-room-cb" value="${S.escHtml(id)}"${checked ? ' checked' : ''}>` +
+            `<span class="wd-room-name" title="${S.escHtml(String(r?.title || id))}">${S.escHtml(String(r?.title || id))}</span>` +
+            `<span class="wd-room-meta">${S.escHtml(meta)}</span>` +
+            (r?.paused ? `<span class="wd-room-tag">${S.escHtml(S.t('wdCfgRoomsPaused'))}</span>` : '') +
+          `</label>`;
+        }).join('');
+        listEl.innerHTML = rows;
+      };
+
+      const showRoomsNote = (loading, empty, errMsg) => {
+        const loadingEl = document.getElementById('wdCfgRoomsLoading');
+        const emptyEl = document.getElementById('wdCfgRoomsEmpty');
+        const errEl = document.getElementById('wdCfgRoomsErr');
+        const errMsgEl = document.getElementById('wdCfgRoomsErrMsg');
+        if (loadingEl) loadingEl.hidden = !loading;
+        if (emptyEl) emptyEl.hidden = !empty;
+        if (errEl) errEl.hidden = !errMsg;
+        if (errMsgEl) errMsgEl.textContent = errMsg || '';
+      };
+
+      const applyAllMode = on => {
+        const allEl = document.getElementById('wdCfgRoomsAll');
+        if (allEl) allEl.checked = on;
+        const listEl = document.getElementById('wdCfgRoomList');
+        const toolsEl = document.getElementById('wdCfgRoomsTools');
+        if (listEl) listEl.hidden = on;
+        if (toolsEl) toolsEl.hidden = on;
+        if (!on) loadRooms();
+        refresh();
+      };
+
+      const loadRooms = () => {
+        if (roomList) {
+          renderRoomList(roomList);
+          showRoomsNote(false, roomList.length === 0, '');
+          refresh();
+          return;
+        }
+        showRoomsNote(true, false, '');
+        S.hostRequest('watchdog.rooms').then(res => {
+          showRoomsNote(false, false, '');
+          if (res && res.ok !== false && Array.isArray(res.rooms)) {
+            roomList = res.rooms;
+            if (S.state.watchdog) S.state.watchdog.rooms = res.rooms;
+            renderRoomList(roomList);
+            showRoomsNote(false, roomList.length === 0, '');
+          } else {
+            showRoomsNote(false, false, res?.error ? String(res.error) : S.t('greenOpFail'));
+          }
+          refresh();
+        }).catch(err => {
+          showRoomsNote(false, false, err?.message || String(err));
+          refresh();
+        });
       };
 
       let saving = false;
@@ -1070,22 +1181,45 @@
         inp?.addEventListener('input', refresh);
         inp?.addEventListener('change', refresh);
       });
-      document.getElementById('wdCfgRoomId')?.addEventListener('input', refresh);
+      document.getElementById('wdCfgScopeRoots')?.addEventListener('input', refresh);
 
-      const advBtn = document.getElementById('wdCfgRoomAdvBtn');
-      const editWrap = document.getElementById('wdCfgRoomEdit');
-      // 未配置房间 ID 时直接展开手填框，省得用户再点「高级」
-      if (!cur.roomId && editWrap && advBtn) {
-        editWrap.hidden = false;
-        advBtn.setAttribute('aria-expanded', 'true');
+      const allCb = document.getElementById('wdCfgRoomsAll');
+      if (allCb) {
+        allCb.checked = allRooms;
+        allCb.addEventListener('change', () => applyAllMode(Boolean(allCb.checked)));
       }
-      advBtn?.addEventListener('click', () => {
-        if (!editWrap) return;
-        editWrap.hidden = !editWrap.hidden;
-        advBtn.setAttribute('aria-expanded', editWrap.hidden ? 'false' : 'true');
-        if (!editWrap.hidden) document.getElementById('wdCfgRoomId')?.focus();
+      const listEl = document.getElementById('wdCfgRoomList');
+      if (listEl) {
+        listEl.addEventListener('change', e => {
+          const target = e?.target;
+          const id = String(target?.value || '');
+          if (!id) return;
+          if (target.checked) selected.add(id); else selected.delete(id);
+          const row = target?.closest?.('.wd-room-item');
+          if (row?.classList) row.classList.toggle('is-checked', Boolean(target.checked));
+          refresh();
+        });
+      }
+      document.getElementById('wdCfgRoomsSelAll')?.addEventListener('click', () => {
+        const list = Array.isArray(roomList) ? roomList : [];
+        list.forEach(r => { if (r?.id) selected.add(String(r.id)); });
+        renderRoomList(list);
         refresh();
       });
+      document.getElementById('wdCfgRoomsClear')?.addEventListener('click', () => {
+        selected.clear();
+        renderRoomList(Array.isArray(roomList) ? roomList : []);
+        refresh();
+      });
+      document.getElementById('wdCfgRoomsRetry')?.addEventListener('click', () => {
+        roomList = null;
+        loadRooms();
+      });
+
+      const toolsEl = document.getElementById('wdCfgRoomsTools');
+      if (toolsEl) toolsEl.hidden = allRooms;
+      if (listEl) listEl.hidden = allRooms;
+      if (!allRooms) loadRooms();
 
       refresh();
     };

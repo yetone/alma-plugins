@@ -1,7 +1,7 @@
 {
   "id": "oh-my-alma",
   "name": "OhMyAlma",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local-only, read-only AI token, live tok/s & cost monitor for Alma and local AI CLIs (Claude Code / Codex / Antigravity / Gemini / Pi / extra folders) with WAL-safe isolated subprocess scanning + 16 WCAG-checked themes (6 Inkstone + 10 Texzi Origami Glass). No auth, no proxy, no telemetry.",
   "author": {
     "name": "wahaha1024",

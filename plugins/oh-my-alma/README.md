@@ -96,44 +96,62 @@ dependency, no hardcoded bot slugs).
 
 ### 🛰 Scheduled patrol (room-watchdog)
 
-The **Functions** tab also drives a zero-token periodic room watchdog, shipped as a standalone plugin
-at `~/.config/alma/plugins/room-watchdog/` (no LLM calls; that plugin declares 4 grants —
-`process:spawn`, `filesystem:read`, `filesystem:write`, `network:localhost` — while OhMyAlma itself
-stays at 12).
+The **Functions** tab drives a zero-token periodic room watchdog that is now built into the
+OhMyAlma plugin itself (no LLM calls; `manifest.json` stays at 12 grants, reusing the existing
+`process:spawn`, `filesystem:read/write` and `network:localhost`). `room-watchdog.py` ships with the
+repository and is resolved through `context.extensionPath` (never `import.meta.url`, which points
+into `plugin-cache/` after `bun build`); there is no separate room-watchdog plugin directory.
 
-- **How it runs**: the plugin's `main.ts` keeps a recursive `setTimeout` (120 s by default, first run
-  15 s after startup; the interval is configurable from the panel) and spawns the existing
-  `~/.config/alma/scripts/room-watchdog.py` (falling back to a
-  bundled copy) each cycle, without touching the Python business logic. The script is resolved
-  through `context.extensionPath` (never `import.meta.url`, which points into `plugin-cache/` after
-  `bun build`), and `python3` through `ROOM_WATCHDOG_PYTHON` → `/usr/bin/python3`,
+- **How it runs**: `src/watchdog.mjs` keeps a recursive `setTimeout` (120 s by default, first run
+  15 s after startup; configurable from the panel) and spawns `room-watchdog.py` each cycle;
+  `python3` resolves through `ROOM_WATCHDOG_PYTHON` → `/usr/bin/python3`,
   `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `~/.local/bin/python3` → `python3`. A run
   is capped at 90 s (`SIGTERM`, then `SIGKILL` after 3 s) and a spawn error releases the running
-  lock, so one bad cycle can never wedge the timer.
+  lock. All host-specific values are injected via environment variables (the script has no
+  hardcoded paths or room IDs): `WATCHDOG_SCOPE_ROOTS` (`:`-separated absolute paths; when empty the
+  scope filter is disabled and a `warn` is logged), `WATCHDOG_ROOM_IDS` (comma-separated; when empty
+  the script walks every group room from `GET /api/rooms`), `WATCHDOG_ALMA_API`,
+  `WATCHDOG_NATIVE_LOG` (skipped on non-macOS), `WATCHDOG_ALMA_DB`, and the `alma` binary through
+  `shutil.which("alma")` with a `~/.local/bin/alma` fallback.
+- **Room filtering**: the group whitelist is `mode === "group" && members.length >= 2`; DMs, empty
+  member lists and unknown modes are skipped and logged as `skip non-group room <id> (mode=...,
+  members=n)`. Non-empty `WATCHDOG_ROOM_IDS` selections are filtered through the same whitelist; if
+  every selected room is skipped (e.g. a stale DM ID in config) the script logs
+  `warn: all selected rooms skipped (non-group): ...` and records it in the run snapshot (exit code
+  stays 0 — never silent). When `/api/rooms` is unavailable and nothing is selected it logs an error
+  and exits 1; with selections it warns and continues with the selected IDs.
 - **Shared contract**: every cycle writes a snapshot to
   `~/.config/alma/room-watchdog-plugin-state.json` (`cycles`, `lastRunAt`, `lastExitCode`,
-  `lastDurationMs`, `lastError`, `launchAgentActive`) plus one log line in
-  `~/.config/alma/logs/room-watchdog-plugin.log`; it exposes the `room-watchdog.status` /
-  `run-now` / `pause` / `resume` commands and is toggled through
-  `POST /api/plugins/room-watchdog/enable|disable`.
+  `lastDurationMs`, `lastError`, `launchAgentActive`, `config`, `targetRooms`) plus a log in
+  `~/.config/alma/logs/room-watchdog-plugin.log` (the script logs to
+  `~/.config/alma/logs/room-watchdog.log`). At the end the script prints one stdout marker line
+  `WATCHDOG_RESULT {"rooms":{"mode":"all|selected","count":N,"targets":[...],"skipped":[...]}}`; the
+  plugin parses it into `targetRooms: {mode, count, targets, skipped} | null` in the snapshot
+  (`targets`/`skipped` capped at 50 entries; `null` before the first run, when the line is missing,
+  or when JSON is broken — parse failures only log a warning and never change the exit code), so the
+  effective selection of a run is inspectable without reading logs. RPC: `watchdog.status` /
+  `toggle` / `runNow` / `saveConfig` / `openLog` / `rooms` (`watchdog.rooms` returns only group
+  rooms with `memberCount`).
 - **Panel block**: a flat card in the Functions tab with a five-state badge (running / paused /
   disabled / missing / error), an enable switch, a "Run now" button, last-run metadata (time,
   duration, exit code, cycles), the recent log tail with an "Open log" link, and a warning badge
   plus hint row whenever the legacy macOS LaunchAgent plist
-  (`~/Library/LaunchAgents/com.alma.room-watchdog.plist`) is still on disk — the bridge probes the
-  plist itself when the plugin does not report `launchAgentActive`, so a leftover LaunchAgent can
-  never silently double the patrol. Status is loaded when the tab opens and polling stops when you
-  leave it.
+  (`~/Library/LaunchAgents/com.alma.room-watchdog.plist`) is still on disk. Status is loaded when the
+  tab opens and polling stops when you leave it.
 - **Watch settings**: the gear button to the left of "Run now" opens a settings dialog with four
-  fields — interval (seconds, 30–3600), silence threshold (minutes, 1–1440), wake cooldown (minutes,
-  0–1440), max wakes per batch (1–10) — plus the room ID (shown read-only by default; "Advanced"
-  reveals a manual input validated against `^[A-Za-z0-9_-]{6,64}$`). Settings persist to
-  `~/.config/alma/room-watchdog-config.json` with precedence **config file > environment variables >
-  defaults** (so `ROOM_WATCHDOG_INTERVAL_MS` can no longer override the panel). Out-of-range or
-  invalid values show an inline error and disable Save; the plugin rejects them too without writing.
-  Writes use an atomic `.tmp-<pid>-<ts>` + rename replace. After saving, the plugin reschedules the
-  timer immediately — **no Alma restart needed** — and a running child process is not killed; the
-  new settings apply from the next cycle.
+  numeric fields — interval (seconds, 30–3600), silence threshold (minutes, 1–1440), wake cooldown
+  (minutes, 0–1440), max wakes per batch (1–10) — plus a room multi-select list: "All rooms
+  (default)" is checked by default (`rooms: []`, patrol every group room); unchecking it loads the
+  group rooms from `watchdog.rooms` (full-row clickable items showing member count and a "Paused"
+  tag, with Select all / Clear) and at least one room is required to save. A "Patrol scope"
+  textarea takes one absolute path per line (`scopeRoots`; empty lets the script skip filtering and
+  log a warning). Settings persist to `~/.config/alma/room-watchdog-config.json` with schema
+  `{enabled, intervalSec, silenceSec, cooldownSec, maxWakes, scopeRoots, rooms}` and precedence
+  **config file > environment variables > defaults**. Out-of-range or invalid values show an inline
+  error and disable Save; the plugin rejects them too without writing. Writes use an atomic
+  `.tmp-<pid>-<ts>` + rename replace. After saving, the timer is rescheduled immediately — **no Alma
+  restart needed** — and a running child process is not killed; the new settings apply from the next
+  cycle.
 
 ### 🧱 WAL-safe scanning architecture
 
