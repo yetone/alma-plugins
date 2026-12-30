@@ -11,6 +11,7 @@ An Alma plugin that shows **how full your context window is, what it is made of,
 - **Status bar** — live context occupancy (`上下文 42.5% · 缓存 98%`), one click opens the panel.
 - **Window occupancy** — `totalTokens / contextWindow` straight from Alma's `/api/threads/:id/context-usage`, with the auto-compact threshold line, output reserve, turns-left estimate.
 - **Measured vs estimated** — when no provider usage has been reported for the current turn yet, the number is marked `· 估算` and never raises a danger alert.
+- **Live cache hit for running turns** — a brand-new thread has no `usage` in its messages until the turn ends; the panel then reads the live totals from `/api/threads/:id/traces` so the cache-hit bar is not empty (2.2.4).
 - **Per-round cache timeline** — every reported round is one full-width bar: dark = cached input, light = uncached input; rounds from before the last compaction are dimmed and tagged `pre`.
 - **Composition breakdown** — user / assistant / reasoning / tool-call arguments / tool results / summary / images, by character-based estimate (see *Accuracy* below).
 - **Cost columns** — estimated cost (Alma's model pricing) per provider, per model and per day, on top of the total and 7-day cost.
@@ -30,7 +31,7 @@ The plugin is strict about this and labels each kind of number:
 | Number | Source |
 |---|---|
 | Occupancy %, `totalTokens`, context window, threshold | Alma server `/api/threads/:id/context-usage` verbatim — never replaced by a local guess. Tagged **估算** when the server value is itself an estimate (no provider usage after the last compaction yet). |
-| Cache-hit % per round, tokens/s, TTFT, reasoning share | Provider-reported `usage` of each assistant message. |
+| Cache-hit % per round, tokens/s, TTFT, reasoning share | Provider-reported `usage` of each assistant message. While a turn is still running its `usage` has not been written to the message yet — the plugin then falls back to Alma's `GET /api/threads/:id/traces` (the live `agent_op_traces` totals: input / cached input / steps) and labels the number “traces 实时” in the report and diagnostics. Once the turn ends the message `usage` takes over. (2.2.4) |
 | Composition shares (per thread and cross-session) | **Character-based estimate** (`CJK × 0.65 + other × 0.25`), shown only as *relative* shares next to exact character counts. |
 | Calibration | The overview computes `estimate ÷ measured inputTokens` over every measured `usage` point in your threads and prints p10/p50/p90, so you can see how rough the shares are (typically median ≈ 0.5). |
 | Cross-session total | Sum of each thread's server `context-usage` `totalTokens` (measured + estimated threads counted separately). |

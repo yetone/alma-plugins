@@ -514,6 +514,28 @@ async function collect(forceThreadId) {
 
     const rows = msgCacheHit ? msgCache.rows : unwrapRows(msgsRaw);
     if (!msgCacheHit) msgCache = { key: msgKey, rows };
+
+    // 2026-12-30 修「新会话不显示缓存」：turn 没结束时 usage 不写进 message.metadata
+    // （实测：thread my9uyh0c7777f3t9nmq 跑了 156 步，消息里一条 usage 都没有 → 面板显示「—」）。
+    // 实时数据在 /api/threads/<id>/traces 的 agent_op_traces 里（running 状态也每步更新）。
+    // 只在消息里完全没有一条带 inputTokens 的 usage 时才回退，测得到就不动。
+    let liveTrace = null;
+    const _hasMsgUsage = rows.some((r) => r.role === "assistant" && r.metadata?.usage && Number(r.metadata.usage.inputTokens) > 0);
+    if (!_hasMsgUsage) {
+      const tracesRaw = await apiJson("/api/threads/" + encodeURIComponent(tid) + "/traces", {}, 2500);
+      const tlist = tracesRaw ? (Array.isArray(tracesRaw) ? tracesRaw : Array.isArray(tracesRaw.traces) ? tracesRaw.traces : []) : [];
+      const run = tlist.find((x) => x && x.status === "running" && Number(x.inputTokens) > 0) ||
+                  tlist.find((x) => x && Number(x.inputTokens) > 0);
+      if (run) liveTrace = {
+        inputTokens: Number(run.inputTokens) || 0,
+        cachedInputTokens: Number(run.cachedInputTokens) || 0,
+        outputTokens: Number(run.outputTokens) || 0,
+        reasoningTokens: Number(run.reasoningTokens) || 0,
+        stepCount: Number(run.stepCount) || 0,
+        status: run.status || "",
+        startedAt: run.startedAt || ""
+      };
+    }
     // 最后一次压缩指示行的下标：压缩前的 usage 全部作废（压缩后上下文已经变小）。
     // 跟上游 storedUsage 一个口径：只看 lastIndicator 之后的行。
     const mstate = measureStateOf(rows);
@@ -568,14 +590,19 @@ async function collect(forceThreadId) {
       if (r.role === "assistant" && u && Number(u.inputTokens) > 0) usageRows.push({ r, u });
     }
     const lastU = usageRows.length ? usageRows[usageRows.length - 1].u : null;
-    const lastCacheHit = lastU ? Math.max(0, Math.min(100, Number(lastU.cachedInputTokens || 0) * 100 / Number(lastU.inputTokens))) : null;
-    const lastReasoning = lastU ? Number(lastU.reasoningTokens || 0) : 0;
-    const lastOutput = lastU ? Number(lastU.outputTokens || 0) : 0;
+    // 2026-12-30：本轮还在跑、消息里还没有 usage 时，用 traces 的实时累计代替
+    // （不然新会话上「缓存命中」永远显示「—」/0%，看着像没命中）。
+    const cacheFromTrace = !lastU && !!liveTrace && liveTrace.inputTokens > 0;
+    const lastCacheHit = lastU
+      ? Math.max(0, Math.min(100, Number(lastU.cachedInputTokens || 0) * 100 / Number(lastU.inputTokens)))
+      : cacheFromTrace ? Math.max(0, Math.min(100, liveTrace.cachedInputTokens * 100 / liveTrace.inputTokens)) : null;
+    const lastReasoning = lastU ? Number(lastU.reasoningTokens || 0) : (cacheFromTrace ? liveTrace.reasoningTokens : 0);
+    const lastOutput = lastU ? Number(lastU.outputTokens || 0) : (cacheFromTrace ? liveTrace.outputTokens : 0);
     const reasoningRatio = lastOutput > 0 ? Math.round(lastReasoning * 1000 / lastOutput) / 10 : null;
     const recentU = usageRows.slice(-20);
     const sumIn = recentU.reduce((a, x) => a + Number(x.u.inputTokens || 0), 0);
     const sumCache = recentU.reduce((a, x) => a + Number(x.u.cachedInputTokens || 0), 0);
-    const cumCacheHit = sumIn > 0 ? sumCache * 100 / sumIn : null;
+    const cumCacheHit = sumIn > 0 ? sumCache * 100 / sumIn : (cacheFromTrace ? lastCacheHit : null);
     const tps = lastU && Number(lastU.tokensPerSecond) > 0 && Number(lastU.tokensPerSecond) < 2000 ? Number(lastU.tokensPerSecond) : null;
     const peakTps = lastU && Number(lastU.peakTokensPerSecond) > 0 ? Number(lastU.peakTokensPerSecond) : null;
     const ttftMs = lastU && Number(lastU.timeToFirstTokenMs) > 0 ? Number(lastU.timeToFirstTokenMs) : null;
@@ -646,6 +673,7 @@ async function collect(forceThreadId) {
     else if (usagePercent >= (acThreshold || 80)) diag.push({ level: "warn", text: "上下文已过自动压缩阈值 " + acThreshold + "%，即将触发原生压缩" });
     else if (usagePercent >= 60) diag.push({ level: "hint", text: "上下文占用偏高，可考虑压缩以省 token" });
     if (cacheDrop) diag.push({ level: "warn", text: "缓存命中断崖：上一次 " + cacheDrop.prevAvg.toFixed(0) + "% → 本次 " + cacheDrop.now.toFixed(0) + "%，前缀可能变动或换了账号" });
+    if (cacheFromTrace) diag.push({ level: "hint", text: "本轮还在跑（" + liveTrace.stepCount + " 步），缓存命中 " + lastCacheHit.toFixed(0) + "% 取自 traces 实时累计（" + fmtNum(liveTrace.inputTokens) + " input，未等 usage 落盘）" });
     if (lastCacheHit !== null && lastCacheHit < 50 && usageRows.length >= 2) diag.push({ level: "warn", text: "缓存命中偏低（" + lastCacheHit.toFixed(0) + "%），每轮在重复付全价 input" });
     if (reasoningRatio !== null && reasoningRatio >= 70 && lastOutput > 0) diag.push({ level: "hint", text: "思考 token 占输出 " + reasoningRatio.toFixed(0) + "%（" + fmtNum(lastReasoning) + " tokens），可把 reasoning_effort 调低省预算" });
     if (ttftMs !== null && ttftMs > 20000) diag.push({ level: "hint", text: "首 token 延迟 " + (ttftMs / 1000).toFixed(1) + "s 偏慢，可能模型负载高或思考过重" });
@@ -665,7 +693,7 @@ async function collect(forceThreadId) {
       "模型：" + (model || "未知"),
       "上下文占用：" + fmtNum(totalTokens) + " / " + fmtNum(contextWindow) + "（" + usagePercent.toFixed(1) + "%）" + (estimatedVisible ? "【估算值：还没有测量 usage" + (estimatedAfterCompact ? "，压缩后尚未更新" : "") + "】" : "") + "，输出预留 " + fmtNum(outputReserve) + "，空闲可用约 " + fmtNum(remainTokens),
       "自动压缩：Alma 原生（" + (autoCompact.enabled === false ? "已关闭" : "开启") + "，阈值 " + acThreshold + "%，保留最近 " + (autoCompact.keepRecentMessages ?? 4) + " 条）",
-      "缓存命中：本轮 " + (lastCacheHit === null ? "—" : lastCacheHit.toFixed(1) + "%") + "，近20轮累计 " + (cumCacheHit === null ? "—" : cumCacheHit.toFixed(1) + "%"),
+      "缓存命中：本轮 " + (lastCacheHit === null ? "—" : lastCacheHit.toFixed(1) + "%") + (cacheFromTrace ? "（traces 实时）" : "") + "，近20轮累计 " + (cumCacheHit === null ? "—" : cumCacheHit.toFixed(1) + "%"),
       "输出速度：" + (tps === null ? "—" : tps.toFixed(1) + " tok/s") + (bridge ? "（bridge 上游实测 " + bridge.tps.toFixed(1) + " tok/s）" : "") + "，首 token 延迟 " + (ttftMs === null ? "—" : (ttftMs / 1000).toFixed(2) + "s"),
       "组成拆解：" + categories.map((c) => c.label + " " + fmtNum(c.tokens) + "（占窗口 " + c.pctWindow.toFixed(1) + "%）").join("、"),
       "思考占比：" + (reasoningRatio === null ? "—" : reasoningRatio.toFixed(1) + "%（" + fmtNum(lastReasoning) + " tokens）"),
@@ -684,7 +712,7 @@ async function collect(forceThreadId) {
       autoCompactEnabled: autoCompact.enabled !== false,
       autoCompactThreshold: acThreshold,
       autoCompactKeep: Number(autoCompact.keepRecentMessages) || 4,
-      lastCacheHit, cumCacheHit, tps, peakTps, ttftMs, bridge,
+      lastCacheHit, cumCacheHit, cacheFromTrace, tps, peakTps, ttftMs, bridge,
       lastReasoning, reasoningRatio, cacheDrop, diag, turnsLeft,
       categories, timeline, tools, events, tips,
       // 跨会话总览（/api/usage/stats），异步取，失败不影响本会话部分
