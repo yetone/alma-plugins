@@ -1,0 +1,10 @@
+{
+  "version": "1.2.0",
+  "bytes": 2758229,
+  "sha256": "71eeddeef3b90c49b4be2af46c20bce423b826b0668a329c841fa2fe4a35189b",
+  "files": {
+    "asterion-bridge": "299ae83ef4709d79506a16715b45aa512255ba633ce2926a999f7d7d04dfeba6",
+    "asterion-pair": "24516caa6b83a61e8bd778a2e03ca9189b1ff7520bb8824f81558c10d95db9e7",
+    "check_mobile.mjs": "e63b2823fc33f1a7e3eda706307d787e05bccdedbfbd92121710a82e6eaabac2"
+  }
+}

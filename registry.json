@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2026-12-30T01:41:11Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,23 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "asterion-bridge",
+            "name": "Asterion Bridge",
+            "version": "1.2.0",
+            "description": "在 iPhone 上用 T3 Code 或 Orca 续聊 Alma 对话。仅支持 Apple Silicon 和 macOS 15+，首次启动按需下载运行组件。",
+            "author": {
+                "name": "Asterion"
+            },
+            "homepage": "https://zkevindev.github.io/asterion/",
+            "type": ["ui", "tool"],
+            "tags": ["mobile", "iphone", "t3-code", "orca", "acp", "手机", "局域网"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/asterion-bridge",
             "downloads": 0,
             "rating": 0,
             "featured": false
