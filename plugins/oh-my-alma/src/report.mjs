@@ -235,7 +235,10 @@ export function evaluateContextWatermark(records, now = Date.now(), warnK = 400,
     homeDir: extra.homeDir,
     scanAntigravity: Boolean(extra.scanAntigravity),
     resolveWorktree: extra.resolveWorktree,
-    agentSnapshot: extra.agentSnapshot
+    agentSnapshot: extra.agentSnapshot,
+    activeThreadId: extra.activeThreadId,
+    almaActiveThreads: extra.almaActiveThreads,
+    activeThreadContext: extra.activeThreadContext
   });
 }
 
@@ -583,7 +586,8 @@ export function buildReport(records, priceBook, query = {}, now = Date.now()) {
       resolveWorktree: query.resolveWorktree,
       agentSnapshot: query.agentSnapshot,
       activeThreadId: query.activeThreadId,
-      almaActiveThreads: query.almaActiveThreads
+      almaActiveThreads: query.almaActiveThreads,
+      activeThreadContext: query.activeThreadContext
     })
   };
 }

@@ -8,6 +8,19 @@
   let _reportInFlight = false;
   let _monRenewTimer = null;
   let _toastTimer = null;
+  let _herdrTurnsSeq = 0;
+  let _switchTimer = null;
+  let _greenStatusSeq = 0;
+  let _greenCfgSaving = false;
+  let _wdPollTimer = null;
+  let _wdSeq = 0;
+  const WD_POLL_MS = 15000;
+
+  function endSwitchSkeleton() {
+    clearTimeout(_switchTimer);
+    _switchTimer = null;
+    S.state.isSwitching = false;
+  }
 
   function showToast(msg) {
     const el = document.getElementById('toast');
@@ -83,8 +96,9 @@
     document.documentElement.style.setProperty('--omt-fs-scale', String(fs));
     document.body.classList.toggle('wide-mode', Boolean(st.wideMode));
     document.body.classList.toggle('is-monitor-tab', st.tab === 'monitor');
+    document.body.classList.toggle('is-modes-tab', st.tab === 'modes');
     document.getElementById('wideBtn')?.classList.toggle('active', Boolean(st.wideMode));
-    document.querySelectorAll('#fontScaleTabs button').forEach(b => b.classList.toggle('active', Number(b.dataset.fs) === fs));
+    document.querySelectorAll('#setFontScaleTabs button').forEach(b => b.classList.toggle('active', Number(b.dataset.fs) === fs));
     const refSel = document.getElementById('refSel');
     if (refSel) refSel.value = String(st.refreshSec);
 
@@ -137,11 +151,16 @@
       }
       S.hostRequest('usage.workspace.open', payload || {}).then(res => {
         if (res?.ok) {
-          if (res.openedExternal) {
+          if (res.openedThread) {
+            showToast(zh ? `已跳转到 Alma 会话 · ${res.workspaceName || res.threadId}` : `Opened Alma thread · ${res.workspaceName || res.threadId}`);
+          } else if (res.openedExternal) {
             showToast(zh ? `已在访达打开 · ${res.workspaceName || res.cwd}` : `Opened · ${res.workspaceName || res.cwd}`);
           } else if (res.copiedOnly && res.cwd) {
             copyText(res.cwd);
-            showToast(zh ? `已复制路径 · ${res.workspaceName || res.cwd}` : `Copied path · ${res.workspaceName || res.cwd}`);
+            const why = res.reason ? (zh ? `未跳转：${res.reason} · ` : `Not opened: ${res.reason} · `) : '';
+            showToast(zh ? `${why}已复制路径 · ${res.workspaceName || res.cwd}` : `${why}Copied path · ${res.workspaceName || res.cwd}`);
+          } else {
+            showToast(res?.reason || (zh ? '无法打开对应工作目录' : 'Cannot open workspace'));
           }
         } else {
           showToast(res?.reason || (zh ? '无法打开对应工作目录' : 'Cannot open workspace'));
@@ -182,6 +201,12 @@
         ? `<span style="color:var(--ok)">● ${zh ? '成功' : 'OK'}</span>`
         : `<span style="color:var(--danger)">● ${S.escHtml(r.status)}</span>`;
       const projHtml = `${S.escHtml(r.project)}${r.branch ? ` / ${S.escHtml(r.branch)}` : ''}${r.sessionId ? ` · <span class="muted">${S.escHtml(String(r.sessionId).slice(0, 12))}</span>` : ''}`;
+      const stepCtx = Number(r.contextTokens || 0);
+      const cumIn = Number(r.cumulativeTokens || (Number(r.inputTokens || 0) + Number(r.cacheReadTokens || 0) + Number(r.cacheWriteTokens || 0)));
+      const ctxHtml = stepCtx > 0 && Math.abs(stepCtx - cumIn) > 1000
+        ? kv(zh ? '单步上下文' : 'Step Context', S.fmtCompactTok(stepCtx)) +
+          kv(zh ? '整轮累计输入' : 'Turn Cumulative In', S.fmtCompactTok(cumIn))
+        : kv(zh ? '上下文水位' : 'Context', `${r.ctxK}k`);
       openDialog({
         title: zh ? '请求详情' : 'Request Detail',
         sub: new Date(r.ts || Date.now()).toLocaleString(zh ? 'zh-CN' : 'en-US'),
@@ -191,7 +216,7 @@
           kv(zh ? '项目 · 会话' : 'Project · Sess', projHtml) +
           kv(zh ? '输入 / 缓存读 / 写' : 'In / CR / CW', `${S.fmtCompactTok(r.inputTokens)} / ${S.fmtCompactTok(r.cacheReadTokens)} / ${S.fmtCompactTok(r.cacheWriteTokens)}`) +
           kv(zh ? '输出 / 思考' : 'Out / Think', `${S.fmtCompactTok(r.outputTokens)} / ${S.fmtCompactTok(r.thinkingTokens)}`) +
-          kv(zh ? '上下文水位' : 'Context', `${r.ctxK}k`) +
+          ctxHtml +
           kv(zh ? '缓存命中率' : 'Cache Hit', `${r.hit}%`) +
           kv(zh ? '首字 / 总耗时' : 'TTFT / Dur', `${fmtSec(r.ttftMs)} / ${fmtSec(r.durationMs)}`) +
           kv(zh ? '速度' : 'Speed', r.speed ? `${Math.round(r.speed)} tok/s` : '—') +
@@ -199,7 +224,7 @@
           kv(zh ? '状态' : 'Status', stHtml),
         actions: [
           {
-            label: zh ? '打开会话 / 工作树' : 'Open Workspace',
+            label: zh ? '打开工作目录' : 'Open Folder',
             onClick: () => {
               closeDialog();
               viewCallbacks.onOpenWorkspace({ session: r.sessionId || '', cwd: r.cwd || '', project: r.project || '', branch: r.branch || '' });
@@ -216,17 +241,32 @@
     onSelectMonSession: sid => {
       S.state.monitor.sessionId = sid;
       S.state.monitor.selectedBarIdx = -1;
+      S.state.monitor.herdrTurns = null;
+      S.state.monitor.herdrExpanded = new Set();
       S.saveUiState();
       if (S.hasHostBridge()) {
         S.hostRequest('telemetry.select', { sessionId: sid }).then(snap => {
           if (snap?.bars) {
             S.state.monitor.liveSnap = snap;
-            if (S.state.tab === 'monitor' && S.state.monitorSubTab === 'rate') V.renderMonitorView(viewCallbacks);
+            ensureHerdrTurns(true);
+            if (S.state.tab === 'monitor') V.renderMonitorView(viewCallbacks);
           }
         }).catch(() => {});
       } else {
         V.renderMonitorView(viewCallbacks);
       }
+    },
+    onOpenHerdrTurns: () => setMonitorSubTab('requests'),
+    onSetHerdrRawMode: raw => {
+      S.state.monitor.monRawMode = Boolean(raw);
+      S.saveUiState();
+      V.renderMonitorView(viewCallbacks);
+    },
+    onToggleHerdrTurn: tid => {
+      const set = S.state.monitor.herdrExpanded;
+      if (set.has(tid)) set.delete(tid);
+      else set.add(tid);
+      V.renderMonitorView(viewCallbacks);
     },
     onCopyMonitorMd: snap => {
       const t = snap?.totals || {};
@@ -289,7 +329,13 @@
     },
     onSaveSettings: (patch, okMsg) => saveSettingsPatch(patch, okMsg),
     onOpenCustomPrice: () => openCustomPriceDialog(),
-    onOpenPriceSync: () => openPriceSyncDialog()
+    onOpenPriceSync: () => openPriceSyncDialog(),
+    onToggleGreen: enabled => toggleGreenMode(enabled),
+    onOpenGreenConfig: () => openGreenConfigDialog(),
+    onToggleWatchdog: enabled => toggleWatchdog(enabled),
+    onRunWatchdog: () => runWatchdogNow(),
+    onOpenWatchdogLog: () => openWatchdogLog(),
+    onOpenWatchdogConfig: () => openWatchdogConfigDialog()
   };
 
   // 懒渲染调度：仅渲染当前激活的 Tab 与已打开的抽屉
@@ -303,6 +349,8 @@
       V.renderOverview(viewCallbacks);
     } else if (S.state.tab === 'monitor') {
       V.renderMonitorView(viewCallbacks);
+    } else if (S.state.tab === 'modes') {
+      V.renderModesView(viewCallbacks);
     }
     if (S.state.openDrawer === 'settings') V.renderSettingsDrawer(viewCallbacks);
     if (S.state.openDrawer === 'insights') V.renderInsightsDrawer(viewCallbacks);
@@ -325,13 +373,47 @@
     }).catch(() => null);
   }
 
+  function herdrTarget(snap) {
+    const st = S.state;
+    const sid = st.monitor.sessionId || 'auto';
+    let eff = null;
+    if (sid === 'auto') eff = snap?.detectedSession || null;
+    else if (sid !== 'all') eff = (snap?.sessions || []).find(s => s.sessionId === sid) || null;
+    if (eff?.kind !== 'herdr') return null;
+    return { paneId: eff.paneId || '', sessionId: eff.sessionId || '', key: eff.paneId || eff.sessionId };
+  }
+
+  function ensureHerdrTurns(force = false) {
+    if (!S.hasHostBridge()) return;
+    const st = S.state;
+    const target = herdrTarget(st.monitor.liveSnap);
+    if (!target) {
+      if (st.monitor.herdrTurns) st.monitor.herdrTurns = null;
+      return;
+    }
+    if (!force && st.monitor.herdrTurns?.key === target.key) return;
+    const seq = ++_herdrTurnsSeq;
+    st.monitor.herdrTurnsLoading = true;
+    if (st.tab === 'monitor') V.renderMonitorView(viewCallbacks);
+    S.hostRequest('herdr.turns', { paneId: target.paneId, sessionId: target.sessionId, limit: 50 }).then(res => {
+      if (seq !== _herdrTurnsSeq || !res?.ok) return;
+      st.monitor.herdrTurns = { key: target.key, turns: res.turns || [], totals: res.totals || {}, session: res.session };
+      st.monitor.herdrExpanded = new Set(res.turns?.[0]?.id ? [res.turns[0].id] : []);
+    }).catch(() => {}).finally(() => {
+      if (seq !== _herdrTurnsSeq) return;
+      st.monitor.herdrTurnsLoading = false;
+      if (st.tab === 'monitor') V.renderMonitorView(viewCallbacks);
+    });
+  }
+
   function attachMonitorLease() {
     if (!S.hasHostBridge()) return;
     S.hostRequest('telemetry.attach', { sessionId: S.state.monitor.sessionId }).then(snap => {
       if (snap?.bars) {
         S.state.monitor.liveSnap = snap;
         V.renderHeaderStatus();
-        if (S.state.tab === 'monitor' && S.state.monitorSubTab === 'rate') V.renderMonitorView(viewCallbacks);
+        ensureHerdrTurns();
+        if (S.state.tab === 'monitor') V.renderMonitorView(viewCallbacks);
       }
     }).catch(() => {});
   }
@@ -341,27 +423,37 @@
     S.state.tab = mapped.tab;
     if (mapped.sub) S.state.monitorSubTab = mapped.sub;
     document.getElementById('filterPopover')?.classList.remove('open');
-    if (S.state.tab === 'monitor' && S.state.monitorSubTab === 'rate') {
+    if (S.state.tab === 'monitor') {
       attachMonitorLease();
       clearMonRenewTimer();
-      _monRenewTimer = setInterval(attachMonitorLease, 45_000);
+      if (S.state.monitorSubTab === 'rate') _monRenewTimer = setInterval(attachMonitorLease, 45_000);
     } else {
       clearMonRenewTimer();
       if (S.hasHostBridge()) S.hostRequest('telemetry.detach').catch(() => {});
     }
     if (!skipSave) S.saveUiState();
     renderActive();
+    if (S.state.tab === 'modes') {
+      refreshGreenStatus();
+      startWatchdogPolling();
+    } else {
+      stopWatchdogPolling();
+    }
   }
 
   function setMonitorSubTab(sub) {
     S.state.monitorSubTab = sub === 'requests' ? 'requests' : 'rate';
     S.saveUiState();
-    if (S.state.tab === 'monitor' && S.state.monitorSubTab === 'rate') {
-      attachMonitorLease();
-      clearMonRenewTimer();
-      _monRenewTimer = setInterval(attachMonitorLease, 45_000);
-    } else {
-      clearMonRenewTimer();
+    if (S.state.tab === 'monitor') {
+      if (S.state.monitorSubTab === 'rate') {
+        attachMonitorLease();
+        clearMonRenewTimer();
+        _monRenewTimer = setInterval(attachMonitorLease, 45_000);
+      } else {
+        clearMonRenewTimer();
+        if (!S.state.monitor.liveSnap) attachMonitorLease();
+        else ensureHerdrTurns();
+      }
     }
     V.renderMonitorView(viewCallbacks);
   }
@@ -458,9 +550,18 @@
     if (!S.state.liveReport) S.state.loadState = 'loading';
     const refBtn = document.getElementById('refBtn');
     if (refBtn && !opts.auto) refBtn.classList.add('is-spinning');
+    if (!opts.auto && S.state.liveReport) {
+      clearTimeout(_switchTimer);
+      _switchTimer = setTimeout(() => {
+        _switchTimer = null;
+        S.state.isSwitching = true;
+        renderActive();
+      }, 120);
+    }
     const query = buildFilterPayload(opts.forceScan ? { forceScan: true } : {});
     return S.hostRequest('usage.report', query).then(res => {
       if (seq !== _reportSeq) return null;
+      endSwitchSkeleton();
       _reportInFlight = false;
       refBtn?.classList.remove('is-spinning');
       if (!res) {
@@ -490,6 +591,7 @@
       return res;
     }).catch(err => {
       if (seq === _reportSeq) {
+        endSwitchSkeleton();
         _reportInFlight = false;
         S.state.loadState = S.state.liveReport ? 'stale' : 'error';
         S.state.lastError = err?.message || String(err);
@@ -561,7 +663,7 @@
           <input type="number" step="0.05" value="${cr}" data-pm="${S.escHtml(m)}" data-pk="cacheRead">
           <input type="number" step="0.1" value="${cw}" data-pm="${S.escHtml(m)}" data-pk="cacheWrite"></div>`;
       });
-      html += `<div class="price-edit-grid" style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--border)">
+      html += `<div class="price-edit-grid" style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border)">
         <input type="text" id="newCustomModelName" placeholder="${zh ? '新增模型…' : 'New model…'}" style="text-align:left">
         <input type="number" step="0.1" id="newCustomIn" placeholder="In">
         <input type="number" step="0.1" id="newCustomOut" placeholder="Out">
@@ -653,6 +755,626 @@
     } else showDiffs([]);
   }
 
+  function greenErrText(res) {
+    if (res?.busy) return S.t('greenBusyOther');
+    if (res?.error === 'config_corrupted') return S.t('greenConfigCorrupt') + (res?.detail ? ` (${res.detail})` : '');
+    if (res?.error === 'config_write_failed') return S.t('greenWriteFail') + (res?.detail || '');
+    if (Array.isArray(res?.errors) && res.errors.length) {
+      return res.errors.map(e => e?.slug ? `${e.slug}: ${e?.error || ''}` : `${e?.step || 'error'}: ${e?.error || ''}`).join('; ');
+    }
+    if (res?.error) return String(res.error);
+    return S.t('greenOpFail');
+  }
+
+  function renderModesOnly() {
+    if (S.state.tab === 'modes') V.renderModesView(viewCallbacks);
+  }
+
+  // 读取 green.status 并写入 st.green.data / error，随后重渲染模式页
+  function refreshGreenStatus(opts = {}) {
+    if (!S.hasHostBridge()) return Promise.resolve(null);
+    const g = S.state.green;
+    const seq = ++_greenStatusSeq;
+    const keepErr = opts.keepError ? (g.error || '') : '';
+    g.loading = true;
+    renderModesOnly();
+    return S.hostRequest('green.status').then(res => {
+      if (seq !== _greenStatusSeq) return null;
+      if (res?.busy || (res && res.ok === false)) {
+        g.error = greenErrText(res);
+      } else if (res && typeof res === 'object') {
+        g.data = res;
+        const partialErr = Array.isArray(res.errors) && res.errors.length ? greenErrText({ errors: res.errors }) : '';
+        g.error = keepErr || partialErr;
+      } else {
+        g.error = S.t('greenStatusLoadFail') + (S.state.lang === 'zh' ? '空响应' : 'empty response');
+      }
+      return g.data;
+    }).catch(err => {
+      if (seq !== _greenStatusSeq) return null;
+      g.error = S.t('greenStatusLoadFail') + (err?.message || String(err));
+      return null;
+    }).finally(() => {
+      if (seq !== _greenStatusSeq) return;
+      g.loading = false;
+      renderModesOnly();
+    });
+  }
+
+  function toggleGreenMode(enabled) {
+    const st = S.state;
+    if (!S.hasHostBridge()) { showToast(S.t('greenBridgeRequired')); return; }
+    if (st.green.busy) return;
+    st.green.busy = true;
+    st.green.error = '';
+    renderModesOnly();
+    S.hostRequest('green.toggle', { enabled: Boolean(enabled) }).then(res => {
+      if (res?.busy || (res && res.ok === false)) {
+        const msg = greenErrText(res);
+        st.green.error = msg;
+        showToast(S.t('greenToggleFail') + msg);
+      } else {
+        st.green.error = '';
+        showToast(enabled ? S.t('greenToggleOnOk') : S.t('greenToggleOffOk'));
+      }
+    }).catch(err => {
+      const msg = err?.message || String(err);
+      st.green.error = msg;
+      showToast(S.t('greenToggleFail') + msg);
+    }).finally(() => {
+      st.green.busy = false;
+      // 回读 green.status，刷新每个 bot 的实际模型列表；保留本次切换错误提示
+      refreshGreenStatus({ keepError: true });
+    });
+  }
+
+  // ===== 定时巡检（room-watchdog 独立插件）=====
+  function refreshWatchdogStatus() {
+    if (!S.hasHostBridge()) return Promise.resolve(null);
+    const wd = S.state.watchdog;
+    const seq = ++_wdSeq;
+    wd.loading = true;
+    return S.hostRequest('watchdog.status').then(res => {
+      if (seq !== _wdSeq) return null;
+      if (res && typeof res === 'object' && res.ok !== false) {
+        wd.data = res;
+        wd.error = '';
+      } else if (res && typeof res === 'object' && res.ok === false) {
+        wd.error = String(res.error || S.t('greenOpFail'));
+      }
+      return wd.data;
+    }).catch(err => {
+      if (seq !== _wdSeq) return null;
+      wd.error = S.t('wdStatusFail') + (err?.message || String(err));
+      return null;
+    }).finally(() => {
+      if (seq !== _wdSeq) return;
+      wd.loading = false;
+      renderModesOnly();
+    });
+  }
+
+  function startWatchdogPolling() {
+    stopWatchdogPolling();
+    if (!S.hasHostBridge()) return;
+    refreshWatchdogStatus();
+    _wdPollTimer = setInterval(refreshWatchdogStatus, WD_POLL_MS);
+    _wdPollTimer?.unref?.();
+  }
+
+  function stopWatchdogPolling() {
+    if (_wdPollTimer) { clearInterval(_wdPollTimer); _wdPollTimer = null; }
+  }
+
+  function toggleWatchdog(enabled) {
+    const wd = S.state.watchdog;
+    if (!S.hasHostBridge()) return;
+    if (wd.busy) return;
+    wd.busy = true;
+    wd.error = '';
+    renderModesOnly();
+    S.hostRequest('watchdog.toggle', { enabled: Boolean(enabled) }).then(res => {
+      if (!res || res.ok === false) {
+        const msg = res?.error ? String(res.error) : S.t('greenOpFail');
+        wd.error = msg;
+        showToast(S.t('wdToggleFail') + msg);
+      } else {
+        if (res.status) wd.data = res.status;
+        showToast(enabled ? S.t('wdToggleOnOk') : S.t('wdToggleOffOk'));
+      }
+    }).catch(err => {
+      const msg = err?.message || String(err);
+      wd.error = msg;
+      showToast(S.t('wdToggleFail') + msg);
+    }).finally(() => {
+      wd.busy = false;
+      renderModesOnly();
+    });
+  }
+
+  function runWatchdogNow() {
+    const wd = S.state.watchdog;
+    if (!S.hasHostBridge()) return;
+    if (wd.acting || wd.busy) return;
+    wd.acting = true;
+    wd.error = '';
+    renderModesOnly();
+    S.hostRequest('watchdog.runNow').then(res => {
+      if (!res || res.ok === false) {
+        const msg = res?.error ? String(res.error) : S.t('greenOpFail');
+        wd.error = msg;
+        showToast(S.t('wdRunFail') + msg);
+      } else {
+        if (res.status) wd.data = res.status;
+        showToast(S.t('wdRunOk'));
+      }
+    }).catch(err => {
+      const msg = err?.message || String(err);
+      wd.error = msg;
+      showToast(S.t('wdRunFail') + msg);
+    }).finally(() => {
+      wd.acting = false;
+      renderModesOnly();
+    });
+  }
+
+  function openWatchdogLog() {
+    if (!S.hasHostBridge()) return;
+    S.hostRequest('watchdog.openLog').then(res => {
+      if (!res || res.ok === false) showToast(S.t('wdOpenLogFail') + (res?.error || ''));
+    }).catch(err => showToast(S.t('wdOpenLogFail') + (err?.message || String(err))));
+  }
+
+  // 巡检设置：4 个数值字段（分钟类在 UI 换算为分钟）+ 房间 ID 默认只读、「高级」展开手填
+  const WD_CFG_FIELDS = [
+    { key: 'intervalSec', id: 'wdCfgInterval', min: 30, max: 3600, scale: 1, def: 120, step: 10, labelKey: 'wdCfgInterval', unitKey: 'wdCfgUnitSec' },
+    { key: 'silenceSec', id: 'wdCfgSilence', min: 1, max: 1440, scale: 60, def: 12, step: 1, labelKey: 'wdCfgSilence', unitKey: 'wdCfgUnitMin' },
+    { key: 'cooldownSec', id: 'wdCfgCooldown', min: 0, max: 1440, scale: 60, def: 30, step: 1, labelKey: 'wdCfgCooldown', unitKey: 'wdCfgUnitMin' },
+    { key: 'maxWakes', id: 'wdCfgMaxWakes', min: 1, max: 10, scale: 1, def: 2, step: 1, labelKey: 'wdCfgMaxWakes', unitKey: 'wdCfgUnitTimes' }
+  ];
+  const WD_ROOM_RE = /^[A-Za-z0-9_-]{6,64}$/;
+
+  function openWatchdogConfigDialog() {
+    if (!S.hasHostBridge()) { showToast(S.t('greenBridgeRequired')); return; }
+
+    const build = raw => {
+      const cur = {
+        intervalSec: Number(raw?.intervalSec) || 120,
+        silenceSec: Number(raw?.silenceSec) || 720,
+        cooldownSec: Number.isFinite(Number(raw?.cooldownSec)) ? Number(raw.cooldownSec) : 1800,
+        maxWakes: Number(raw?.maxWakes) || 2,
+        roomId: typeof raw?.roomId === 'string' ? raw.roomId.trim() : ''
+      };
+      const roomShown = cur.roomId || S.t('wdCfgRoomUnset');
+
+      const rowsHtml = WD_CFG_FIELDS.map(f => {
+        const uiVal = Math.round(cur[f.key] / f.scale);
+        return `<div class="green-cfg-row" data-wd-field="${f.key}">` +
+          `<div class="green-cfg-row-hd">` +
+            `<span>${S.escHtml(S.t(f.labelKey))}</span>` +
+            `<span class="wd-cfg-err" data-wd-err="${f.key}" style="color:var(--danger);font-size:10.5px" hidden></span>` +
+          `</div>` +
+          `<div class="green-cfg-num-wrap">` +
+            `<input type="number" class="green-cfg-num" id="${f.id}" min="${f.min}" max="${f.max}" step="${f.step}" value="${uiVal}" inputmode="numeric">` +
+            `<span class="green-cfg-num-unit">${S.escHtml(S.t(f.unitKey))}</span>` +
+            `<span class="green-cfg-num-unit">${f.min}–${f.max}</span>` +
+          `</div>` +
+        `</div>`;
+      }).join('');
+
+      const roomRow =
+        `<div class="green-cfg-row" data-wd-field="roomId">` +
+          `<div class="green-cfg-row-hd">` +
+            `<span>${S.escHtml(S.t('wdCfgRoom'))}</span>` +
+            `<span class="wd-cfg-err" data-wd-err="roomId" style="color:var(--danger);font-size:10.5px" hidden></span>` +
+          `</div>` +
+          `<div style="display:flex;align-items:center;gap:8px;min-width:0">` +
+            `<span class="green-cfg-txt" id="wdCfgRoomCur" style="flex:0 1 auto;display:inline-flex;align-items:center" title="${S.escHtml(roomShown)}">${S.escHtml(roomShown)}</span>` +
+            `<button type="button" class="btn btn-sm" id="wdCfgRoomAdvBtn" aria-expanded="false">${S.escHtml(S.t('wdCfgRoomAdvanced'))}</button>` +
+          `</div>` +
+          `<div class="green-cfg-num-unit">${S.escHtml(S.t('wdCfgRoomDefaultHint'))}</div>` +
+          `<div id="wdCfgRoomEdit" hidden>` +
+            `<input type="text" class="green-cfg-txt" id="wdCfgRoomId" value="${S.escHtml(cur.roomId)}" maxlength="64" pattern="[A-Za-z0-9_-]{6,64}" spellcheck="false" autocomplete="off">` +
+          `</div>` +
+        `</div>`;
+
+      const bodyHtml =
+        `<div id="wdCfgErr" class="green-notice is-err" hidden style="margin-bottom:8px"></div>` +
+        `<div class="green-cfg-list">${rowsHtml}${roomRow}</div>`;
+
+      const collect = () => {
+        const errors = {};
+        const cfg = {};
+        WD_CFG_FIELDS.forEach(f => {
+          const el = document.getElementById(f.id);
+          const rawStr = String(el?.value ?? '').trim();
+          const n = Number(rawStr);
+          if (rawStr === '' || !Number.isFinite(n) || !Number.isInteger(n)) {
+            errors[f.key] = S.t('wdCfgErrInt');
+            return;
+          }
+          if (n < f.min || n > f.max) {
+            errors[f.key] = `${S.t('wdCfgErrRange')} ${f.min}–${f.max}`;
+            return;
+          }
+          cfg[f.key] = n * f.scale;
+        });
+        const roomEl = document.getElementById('wdCfgRoomId');
+        const roomRaw = String(roomEl?.value ?? '').trim();
+        if (roomRaw === '') errors.roomId = S.t('wdCfgRoomNeed');
+        else if (!WD_ROOM_RE.test(roomRaw)) errors.roomId = S.t('wdCfgRoomErr');
+        else cfg.roomId = roomRaw;
+        return { ok: Object.keys(errors).length === 0, cfg, errors };
+      };
+
+      const refresh = () => {
+        const res = collect();
+        [...WD_CFG_FIELDS, { key: 'roomId', id: 'wdCfgRoomId' }].forEach(f => {
+          const msg = res.errors[f.key] || '';
+          const errEl = document.querySelector(`#dialogBody [data-wd-err="${f.key}"]`);
+          if (errEl) {
+            errEl.textContent = msg;
+            errEl.hidden = !msg;
+          }
+          const inp = document.getElementById(f.id);
+          if (inp?.classList) inp.classList.toggle('is-invalid', Boolean(msg));
+        });
+        const saveBtn = document.querySelector('#dialogActions .btn-primary');
+        if (saveBtn) saveBtn.disabled = !res.ok;
+        return res;
+      };
+
+      let saving = false;
+      const doSave = () => {
+        if (saving) return;
+        const res = refresh();
+        if (!res.ok) return;
+        const errBox = document.getElementById('wdCfgErr');
+        if (errBox) { errBox.textContent = ''; errBox.hidden = true; }
+        saving = true;
+        document.querySelectorAll('#dialogActions button').forEach(b => { b.disabled = true; });
+        S.hostRequest('watchdog.saveConfig', res.cfg).then(r => {
+          if (!r || r.ok === false) {
+            const msg = r?.error ? String(r.error) : S.t('greenOpFail');
+            if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
+            showToast(S.t('wdCfgSaveFail') + msg);
+            return;
+          }
+          if (S.state.watchdog?.data && r.config) S.state.watchdog.data.config = r.config;
+          closeDialog();
+          showToast(S.t('wdCfgSaveOk'));
+          renderModesOnly();
+        }).catch(err => {
+          const msg = err?.message || String(err);
+          if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
+          showToast(S.t('wdCfgSaveFail') + msg);
+        }).finally(() => {
+          saving = false;
+          document.querySelectorAll('#dialogActions button').forEach(b => { b.disabled = false; });
+          if (document.getElementById('dialogOverlay')?.classList.contains('open')) refresh();
+        });
+      };
+
+      openDialog({
+        title: S.t('wdCfgTitle'),
+        sub: S.t('wdCfgSub'),
+        bodyHtml,
+        actions: [
+          { label: S.t('closeBtn'), onClick: closeDialog },
+          { label: S.t('wdCfgSave'), primary: true, onClick: doSave }
+        ]
+      });
+
+      WD_CFG_FIELDS.forEach(f => {
+        const inp = document.getElementById(f.id);
+        inp?.addEventListener('input', refresh);
+        inp?.addEventListener('change', refresh);
+      });
+      document.getElementById('wdCfgRoomId')?.addEventListener('input', refresh);
+
+      const advBtn = document.getElementById('wdCfgRoomAdvBtn');
+      const editWrap = document.getElementById('wdCfgRoomEdit');
+      // 未配置房间 ID 时直接展开手填框，省得用户再点「高级」
+      if (!cur.roomId && editWrap && advBtn) {
+        editWrap.hidden = false;
+        advBtn.setAttribute('aria-expanded', 'true');
+      }
+      advBtn?.addEventListener('click', () => {
+        if (!editWrap) return;
+        editWrap.hidden = !editWrap.hidden;
+        advBtn.setAttribute('aria-expanded', editWrap.hidden ? 'false' : 'true');
+        if (!editWrap.hidden) document.getElementById('wdCfgRoomId')?.focus();
+        refresh();
+      });
+
+      refresh();
+    };
+
+    const cur = S.state.watchdog?.data?.config;
+    if (cur && typeof cur === 'object') {
+      build(cur);
+      return;
+    }
+    S.hostRequest('watchdog.status').then(res => {
+      if (res && typeof res === 'object' && res.ok !== false) {
+        if (S.state.watchdog) S.state.watchdog.data = res;
+        build(res.config || null);
+      } else {
+        showToast(S.t('wdCfgLoadFail') + (res?.error ? String(res.error) : S.t('greenOpFail')));
+      }
+    }).catch(err => showToast(S.t('wdCfgLoadFail') + (err?.message || String(err))));
+  }
+
+  function openGreenConfigDialog() {
+    const zh = S.state.lang === 'zh';
+    if (!S.hasHostBridge()) { showToast(S.t('greenBridgeRequired')); return; }
+
+    const build = data => {
+      const rows = Array.isArray(data.botRows) ? data.botRows : [];
+      // 列出全部 bot（含 @alma）：正常态模型需要反显，不再按 switchable 隐藏
+      const list = rows;
+      const catalog = Array.isArray(data.catalog) ? data.catalog : [];
+      const byId = new Map();
+      catalog.forEach(c => { if (c?.id) byId.set(String(c.id), c); });
+      const botCfg = (data.config && data.config.green && data.config.green.bots && typeof data.config.green.bots === 'object')
+        ? data.config.green.bots : {};
+      const restoreCfg = (data.config && data.config.restore && data.config.restore.bots && typeof data.config.restore.bots === 'object')
+        ? data.config.restore.bots : {};
+
+      const levelsFor = (modelId, current) => {
+        const hit = byId.get(String(modelId || ''));
+        if (!hit) return current ? [current] : [];
+        return Array.isArray(hit.reasoningLevels) ? hit.reasoningLevels : [];
+      };
+      const effortOptionsHtml = (modelId, current) => {
+        const levels = levelsFor(modelId, current);
+        const chosen = levels.includes(current) ? current : '';
+        return `<option value="">${S.escHtml(S.t('greenEffortNone'))}</option>` +
+          levels.map(l => `<option value="${S.escHtml(l)}"${l === chosen ? ' selected' : ''}>${S.escHtml(l)}</option>`).join('');
+      };
+      const modelOptionsHtml = selected => {
+        let html = `<option value="">${S.escHtml(S.t('greenInheritTool'))}</option>`;
+        const groups = new Map();
+        catalog.forEach(c => {
+          const key = String(c.providerName || c.providerId || '');
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(c);
+        });
+        for (const [prov, items] of groups) {
+          html += `<optgroup label="${S.escHtml(prov)}">` + items.map(c =>
+            `<option value="${S.escHtml(c.id)}"${c.id === selected ? ' selected' : ''}>${S.escHtml(c.label || c.modelId || c.id)}${c.modelId && c.label && c.label !== c.modelId ? ` · ${S.escHtml(c.modelId)}` : ''}</option>`
+          ).join('') + `</optgroup>`;
+        }
+        if (selected && !byId.has(selected)) html += `<option value="${S.escHtml(selected)}" selected>${S.escHtml(selected)}</option>`;
+        return html;
+      };
+
+      const rowsHtml = list.map(row => {
+        const slug = String(row.slug || '');
+        const entry = (botCfg[slug] && typeof botCfg[slug] === 'object') ? botCfg[slug] : {};
+        const modelSel = String(entry.model || '');
+        const effortSel = typeof entry.reasoningEffort === 'string' ? entry.reasoningEffort : '';
+        const levels = levelsFor(modelSel, effortSel);
+
+        const restoreEntry = (restoreCfg[slug] && typeof restoreCfg[slug] === 'object') ? restoreCfg[slug] : null;
+        const actualModel = String(row.actual?.model || '');
+        const actualEffort = String(row.actual?.effort || '');
+        const hasRestore = Boolean(restoreEntry && restoreEntry.model);
+        // restore 快照缺失时反显 GET /api/bots 当前模型；快照与 Alma 不一致时标漂移并提供「从 Alma 同步」
+        const restoreModelSel = hasRestore ? String(restoreEntry.model) : actualModel;
+        const restoreEffortSel = hasRestore
+          ? (typeof restoreEntry.reasoningEffort === 'string' ? restoreEntry.reasoningEffort : '')
+          : actualEffort;
+        const restoreLevels = levelsFor(restoreModelSel, restoreEffortSel);
+        const restoreDrift = !hasRestore || row.matchRestore === false;
+        const restoreTagCls = !hasRestore ? 'is-warn' : restoreDrift ? 'is-drift' : 'is-ok';
+        const restoreTagText = !hasRestore ? S.t('greenRestoreMissing') : restoreDrift ? S.t('greenRestoreDrift') : S.t('greenRestoreOk');
+
+        const cur = actualModel
+          ? `${actualModel}${actualEffort ? ` · ${actualEffort}` : ''}`
+          : '—';
+        const botName = row.name || slug;
+        return `<div class="green-cfg-row" data-slug="${S.escHtml(slug)}">` +
+          `<div class="green-cfg-row-hd">` +
+            `<span class="green-cfg-bot"><span class="green-bot-name">${S.escHtml(botName)}</span><span class="green-bot-slug">@${S.escHtml(slug)}</span></span>` +
+            `<span class="green-cfg-cur" title="${S.escHtml(cur)}">${S.escHtml(S.t('greenCfgNow') + cur)}</span>` +
+          `</div>` +
+          `<div class="green-cfg-pair">` +
+            `<div class="green-cfg-sub is-green">` +
+              `<div class="green-cfg-sublbl"><span>${S.escHtml(S.t('greenEnergyModel'))}</span></div>` +
+              `<div class="green-cfg-controls">` +
+                `<select class="green-cfg-sel" data-green-model="${S.escHtml(slug)}" aria-label="${S.escHtml(`${S.t('greenEnergyModel')} · ${botName}`)}">${modelOptionsHtml(modelSel)}</select>` +
+                `<select class="green-cfg-sel" data-green-effort="${S.escHtml(slug)}" aria-label="${S.escHtml(`${S.t('greenEffortLabel')} · ${botName}`)}"${levels.length ? '' : ' disabled'}>${effortOptionsHtml(modelSel, effortSel)}</select>` +
+              `</div>` +
+            `</div>` +
+            `<div class="green-cfg-sub">` +
+              `<div class="green-cfg-sublbl">` +
+                `<span>${S.escHtml(S.t('greenRestoreModel'))}</span>` +
+                `<span style="display:inline-flex;align-items:center;gap:4px">` +
+                  `<span class="green-cfg-tag ${restoreTagCls} green-cfg-restore-state">${S.escHtml(restoreTagText)}</span>` +
+                  (restoreDrift ? `<button type="button" class="green-cfg-tag is-sync" data-restore-sync="${S.escHtml(slug)}" style="cursor:pointer">${S.escHtml(S.t('greenSyncFromAlma'))}</button>` : '') +
+                `</span>` +
+              `</div>` +
+              `<div class="green-cfg-controls">` +
+                `<select class="green-cfg-sel" data-restore-model="${S.escHtml(slug)}" aria-label="${S.escHtml(`${S.t('greenRestoreModel')} · ${botName}`)}">${modelOptionsHtml(restoreModelSel)}</select>` +
+                `<select class="green-cfg-sel" data-restore-effort="${S.escHtml(slug)}" aria-label="${S.escHtml(`${S.t('greenEffortLabel')} · ${S.t('greenRestoreModel')} · ${botName}`)}"${restoreLevels.length ? '' : ' disabled'}>${effortOptionsHtml(restoreModelSel, restoreEffortSel)}</select>` +
+              `</div>` +
+            `</div>` +
+          `</div>` +
+        `</div>`;
+      }).join('');
+
+      const active = data.mode === 'on';
+      const bodyHtml =
+        `<div id="greenCfgErr" class="green-notice is-err" hidden style="margin-bottom:8px"></div>` +
+        `<div class="green-notice" style="margin-bottom:8px">${S.escHtml(active ? S.t('greenRestoreHintOn') : S.t('greenRestoreHintOff'))}</div>` +
+        (rowsHtml
+          ? `<div class="green-cfg-list">${rowsHtml}</div>`
+          : `<div class="green-empty">${S.escHtml(S.t('noData'))}</div>`);
+
+      const showErr = msg => {
+        const box = document.getElementById('greenCfgErr');
+        if (!box) return;
+        box.textContent = msg || '';
+        box.hidden = !msg;
+      };
+
+      openDialog({
+        title: S.t('greenTitle'),
+        sub: active ? S.t('greenCfgSubOn') : S.t('greenCfgSubOff'),
+        bodyHtml,
+        actions: [
+          { label: S.t('closeBtn'), onClick: closeDialog },
+          {
+            label: active ? S.t('greenSaveApply') : S.t('greenSave'),
+            primary: true,
+            onClick: () => {
+              if (_greenCfgSaving) return;
+              showErr('');
+              const bots = {};
+              const restoreBots = {};
+              document.querySelectorAll('#dialogBody .green-cfg-row').forEach(rowEl => {
+                const slug = rowEl.dataset.slug;
+                if (!slug) return;
+                const model = rowEl.querySelector('select[data-green-model]')?.value || '';
+                const effort = rowEl.querySelector('select[data-green-effort]')?.value || '';
+                bots[slug] = { model, reasoningEffort: effort || null };
+                const rmodel = rowEl.querySelector('select[data-restore-model]')?.value || '';
+                const reffort = rowEl.querySelector('select[data-restore-effort]')?.value || '';
+                restoreBots[slug] = { model: rmodel, reasoningEffort: reffort || null };
+              });
+              _greenCfgSaving = true;
+              document.querySelectorAll('#dialogActions button').forEach(b => { b.disabled = true; });
+              S.hostRequest('green.saveConfig', { bots, applyIfActive: active }).then(res => {
+                if (res?.busy || (res && res.ok === false)) {
+                  const msg = greenErrText(res);
+                  showErr(msg);
+                  showToast(S.t('greenSaveFail') + msg);
+                  return null;
+                }
+                return S.hostRequest('green.saveRestore', { bots: restoreBots }).then(r2 => {
+                  if (r2?.busy || (r2 && r2.ok === false)) {
+                    const msg = greenErrText(r2);
+                    showErr(msg);
+                    showToast(S.t('greenSaveFail') + msg);
+                    return null;
+                  }
+                  return { res, r2 };
+                });
+              }).then(out => {
+                if (!out) return;
+                const applied = Boolean(out.res?.applied);
+                const restoreApplied = Boolean(out.r2?.applied);
+                showToast(restoreApplied
+                  ? S.t('greenRestoreAppliedOk')
+                  : applied
+                    ? S.t('greenModelAppliedOk')
+                    : active ? S.t('greenModelSaveOk') : S.t('greenSavedFallback'));
+                closeDialog();
+                refreshGreenStatus();
+              }).catch(err => {
+                const msg = err?.message || String(err);
+                showErr(msg);
+                showToast(S.t('greenSaveFail') + msg);
+              }).finally(() => {
+                _greenCfgSaving = false;
+                document.querySelectorAll('#dialogActions button').forEach(b => { b.disabled = false; });
+              });
+            }
+          }
+        ]
+      });
+
+      if (data.configError) showErr(S.t('greenConfigCorrupt'));
+
+      // 模型切换联动强度选项（节能模型与正常态模型各自独立）
+      const wireModelEffort = (modelAttr, effortAttr) => {
+        document.querySelectorAll(`#dialogBody select[${modelAttr}]`).forEach(sel => {
+          sel.addEventListener('change', () => {
+            const rowEl = sel.closest('.green-cfg-row');
+            const effSel = rowEl?.querySelector(`select[${effortAttr}]`);
+            if (!effSel) return;
+            const levels = levelsFor(sel.value, '');
+            effSel.innerHTML = effortOptionsHtml(sel.value, '');
+            effSel.disabled = levels.length === 0;
+          });
+        });
+      };
+      wireModelEffort('data-green-model', 'data-green-effort');
+      wireModelEffort('data-restore-model', 'data-restore-effort');
+
+      // 「从 Alma 同步」：把该 bot 的 restore 快照刷新为 GET /api/bots 当前值并落盘
+      document.querySelectorAll('#dialogBody [data-restore-sync]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const slug = btn.dataset.restoreSync;
+          const row = rows.find(r => String(r.slug) === slug);
+          if (!row) return;
+          const actualModel = String(row.actual?.model || '');
+          const actualEffort = String(row.actual?.effort || '');
+          btn.disabled = true;
+          S.hostRequest('green.saveRestore', { bots: { [slug]: { model: actualModel, reasoningEffort: actualEffort || null } } }).then(r => {
+            if (r?.busy || (r && r.ok === false)) {
+              const msg = greenErrText(r);
+              showErr(msg);
+              showToast(S.t('greenSyncFail') + msg);
+              return;
+            }
+            const rowEl = btn.closest('.green-cfg-row');
+            const mSel = rowEl?.querySelector('select[data-restore-model]');
+            const eSel = rowEl?.querySelector('select[data-restore-effort]');
+            if (mSel) mSel.value = actualModel;
+            if (eSel) {
+              eSel.innerHTML = effortOptionsHtml(actualModel, actualEffort);
+              eSel.value = actualEffort;
+              eSel.disabled = levelsFor(actualModel, actualEffort).length === 0;
+            }
+            const tag = rowEl?.querySelector('.green-cfg-restore-state');
+            if (tag) {
+              tag.className = 'green-cfg-tag is-ok green-cfg-restore-state';
+              tag.textContent = S.t('greenRestoreOk');
+            }
+            btn.hidden = true;
+            showToast(S.t('greenSyncOk'));
+            refreshGreenStatus({ keepError: true });
+          }).catch(err => {
+            const msg = err?.message || String(err);
+            showErr(msg);
+            showToast(S.t('greenSyncFail') + msg);
+          }).finally(() => {
+            btn.disabled = false;
+          });
+        });
+      });
+    };
+
+    openDialog({
+      title: S.t('greenTitle'),
+      sub: S.t('loading'),
+      bodyHtml: '',
+      actions: [{ label: S.t('closeBtn'), onClick: closeDialog }]
+    });
+    S.hostRequest('green.status').then(res => {
+      if (!document.getElementById('dialogOverlay')?.classList.contains('open')) return;
+      if (res?.busy || (res && res.ok === false)) {
+        closeDialog();
+        showToast(S.t('greenCfgLoadFail') + greenErrText(res));
+        return;
+      }
+      if (!res || typeof res !== 'object') {
+        closeDialog();
+        showToast(S.t('greenCfgLoadFail') + (zh ? '空响应' : 'empty response'));
+        return;
+      }
+      S.state.green.data = res;
+      S.state.green.error = '';
+      if (S.state.tab === 'modes') V.renderModesView(viewCallbacks);
+      build(res);
+    }).catch(err => {
+      closeDialog();
+      showToast(S.t('greenCfgLoadFail') + (err?.message || String(err)));
+    });
+  }
+
   function openFuzzyBindDialog(rawModel) {
     const zh = S.state.lang === 'zh';
     if (!rawModel || rawModel === 'unknown') return openCustomPriceDialog();
@@ -669,6 +1391,8 @@
   }
 
   function wireStaticIconsAndEvents() {
+    if (S.state.flags.staticEventsWired) return;
+    S.state.flags.staticEventsWired = true;
     document.getElementById('brandMark').innerHTML = IC.UI_SVG.brand;
     document.getElementById('refBtn').innerHTML = IC.UI_SVG.refresh;
     document.getElementById('wideBtn').innerHTML = IC.UI_SVG.wide;
@@ -703,21 +1427,35 @@
       if (e.target.id === 'dialogOverlay') closeDialog();
     });
 
+    // 全局 Esc：最顶层优先、每次只关一层（弹窗 → 筛选浮层 → 抽屉）
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (document.getElementById('dialogOverlay')?.classList.contains('open')) {
+        e.preventDefault();
+        closeDialog();
+        return;
+      }
+      const filterPop = document.getElementById('filterPopover');
+      if (filterPop?.classList.contains('open')) {
+        e.preventDefault();
+        filterPop.classList.remove('open');
+        document.getElementById('filterBtn')?.focus();
+        return;
+      }
+      if (S.state.openDrawer || document.querySelector('.drawer-mask.open')) {
+        e.preventDefault();
+        closeDrawers();
+      }
+    });
+
     // 主 2-Tab 切换
     document.querySelectorAll('#viewTabs button').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // 实时页内部分段（速率 / 请求明细）与字号调节
+    // 实时页内部分段（速率 / 请求明细）
     document.querySelectorAll('#monSubTabs button').forEach(btn => {
       btn.addEventListener('click', () => setMonitorSubTab(btn.dataset.sub));
-    });
-    document.querySelectorAll('#fontScaleTabs button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        S.state.fontScale = Number(btn.dataset.fs) || 1;
-        S.saveUiState();
-        syncChromeControls();
-      });
     });
 
     // 日期范围
@@ -840,15 +1578,37 @@
         if (snap?.bars) {
           S.state.monitor.liveSnap = snap;
           V.renderHeaderStatus();
-          if (S.state.tab === 'monitor' && S.state.monitorSubTab === 'rate') V.renderMonitorView(viewCallbacks);
+          ensureHerdrTurns();
+          if (S.state.tab === 'monitor') V.renderMonitorView(viewCallbacks);
         }
       });
-      if (S.state.tab === 'monitor' && S.state.monitorSubTab === 'rate') {
-        attachMonitorLease();
-        _monRenewTimer = setInterval(attachMonitorLease, 45_000);
+      if (S.state.tab === 'monitor') {
+        if (!S.state.monitor.liveSnap) attachMonitorLease();
+        else ensureHerdrTurns();
+        if (S.state.monitorSubTab === 'rate') _monRenewTimer = setInterval(attachMonitorLease, 45_000);
+      }
+      if (S.state.tab === 'modes') {
+        refreshGreenStatus();
+        startWatchdogPolling();
       }
     }
   }
+
+  // 供调试与测试直接驱动面板控制器
+  window.OMT_APP = {
+    viewCallbacks,
+    switchTab,
+    renderActive,
+    openGreenConfigDialog,
+    refreshGreenStatus,
+    refreshWatchdogStatus,
+    startWatchdogPolling,
+    stopWatchdogPolling,
+    toggleWatchdog,
+    runWatchdogNow,
+    openWatchdogLog,
+    openWatchdogConfigDialog
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

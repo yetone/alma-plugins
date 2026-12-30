@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
+import { runInNewContext } from 'node:vm';
 import { createAlmaSourceScanner } from '../src/alma-source.mjs';
 import { openReadOnlySqlite } from '../src/sqlite-compat.mjs';
 import { createPriceBook } from '../src/pricing.mjs';
-import { createScanner } from '../src/scanner.mjs';
-import { evaluateContextWater } from '../src/context-water.mjs';
+import { createScanner, parseJsonlLine } from '../src/scanner.mjs';
+import { buildContextAlertTooltip, evaluateContextWater } from '../src/context-water.mjs';
+import { buildMonitorSnapshot } from '../src/monitor.mjs';
+import { buildTurnsFromRecords, parseHerdrTurnsFromFile } from '../src/herdr-turns.mjs';
+import { evaluateContextWatermark } from '../src/report.mjs';
 import { INKSTONE_THEMES } from '../src/inkstone-themes.mjs';
 import { TEXZI_ORIGAMI_THEMES } from '../src/texzi-origami-themes.mjs';
 import {
@@ -24,7 +30,20 @@ import {
   toManifestTheme,
   toPanelThemeItem,
 } from '../src/themes.mjs';
-import { buildPanelHtml, computeBudgetStatus, createLatestWinsQueue, mergeThemeStylesPatch } from '../main.ts';
+import {
+  buildPanelHtml,
+  classifyWatchdogState,
+  computeBudgetStatus,
+  createLatestWinsQueue,
+  createWatchdogService,
+  createWorkspaceOpenHandler,
+  mergeThemeStylesPatch,
+  normalizeWatchdogConfig,
+  parseWatchdogLog,
+  validateWatchdogConfig,
+  WATCHDOG_DEFAULT_CONFIG,
+} from '../main.ts';
+import { computeGreenState, readGreenConfig, saveGreenConfig, saveGreenRestore, toggleGreenMode } from '../src/green-mode.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -46,6 +65,13 @@ function createTempAlmaFixture() {
       workspace_id TEXT,
       is_generating INTEGER DEFAULT 0,
       updated_at TEXT
+    );
+    CREATE TABLE chat_messages (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT,
+      message TEXT,
+      metadata TEXT,
+      created_at TEXT
     );
     CREATE TABLE usage_records (
       id TEXT PRIMARY KEY,
@@ -124,6 +150,11 @@ function createTempAlmaFixture() {
 
   const nowIsoStart = '2026-12-28T03:00:00.000Z';
   const nowIsoEnd = '2026-12-28T03:00:05.000Z';
+
+  // usage_records 是整轮多次调用累计值，chat_messages.metadata.usage.inputTokens 才是单次上下文占用
+  db.prepare('INSERT INTO chat_messages VALUES (?, ?, ?, ?, ?)').run(
+    'm-1', 'th-1', '{}', JSON.stringify({ usage: { inputTokens: 1800 } }), nowIsoEnd
+  );
 
   // 1. 主记录：input 包含 cached + cacheWrite，output 包含 reasoning（5000 + 1000 == 6000）
   db.prepare('INSERT INTO usage_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
@@ -406,6 +437,7 @@ test('alma-source fixture: 5-dim token split, dynamic ACP dedupe, opencode-acp p
     assert.equal(u1.outputTokens, 600, '1000 - 400(reasoning)');
     assert.equal(u1.thinkingTokens, 400);
     assert.equal(u1.durationMs, 5000);
+    assert.equal(u1.contextTokens, 1800, 'context occupancy must come from chat_messages.metadata.usage.inputTokens, not summed usage_records');
     assert.equal(u1.contextWindow, 1048576, 'should read authoritative 1M window from providers.available_models, not 128k regex');
 
     const u3 = first.records.find(r => r.id === 'alma:u-3');
@@ -769,6 +801,81 @@ test('context-water supports alma label, cacheWrite inclusion, and activeThreadI
   assert.match(res.active[0].label, /^Alma · /);
 });
 
+test('context-water uses real per-request contextTokens for Alma and avoids false high-water alerts', () => {
+  const now = Date.now();
+  const res = evaluateContextWater({
+    now,
+    warnK: 400,
+    dangerK: 500,
+    activeThreadId: 'my6sjnqyykiwzi4du3z',
+    records: [
+      {
+        source: 'alma',
+        sessionId: 'my6sjnqyykiwzi4du3z',
+        sessionTitle: 'Room lane · Developer · 插件',
+        project: 'coding',
+        contextWindow: 400_000,
+        // 同轮多次 API 调用累计 1,504,188，但真实上下文只有 113,683
+        inputTokens: 1_390_476,
+        cacheReadTokens: 1_283_712,
+        contextTokens: 113_683,
+        ts: now - 8_000,
+      },
+      {
+        source: 'alma',
+        sessionId: 'my7yxcvyfz9f307uenr',
+        sessionTitle: '开发: 移除输入框左侧 toolbarBtn',
+        project: 'coding',
+        contextWindow: 400_000,
+        inputTokens: 113_507,
+        cacheReadTokens: 420_736,
+        contextTokens: 40_252,
+        ts: now - 6_000,
+      },
+      {
+        source: 'alma',
+        sessionId: 'alma-aux-tool',
+        isSubagent: true,
+        project: 'coding',
+        inputTokens: 6_600,
+        contextTokens: 6_600,
+        ts: now - 1_000,
+      },
+    ],
+  });
+  assert.equal(res.level, 'normal', 'summed multi-call usage_records must not trigger false danger');
+  assert.equal(res.exceeded.length, 0);
+  assert.equal(res.active.length, 2, 'aux subagent requests must be excluded');
+  assert.equal(res.active[0].contextTokens, 113_683);
+  assert.equal(res.active[0].isActiveThread, true);
+  assert.match(res.active[0].label, /当前对话|Room lane/);
+  assert.notEqual(res.active[0].label, res.active[1].label, 'threads sharing a workspace must be distinguishable');
+  assert.match(res.active[1].label, /开发: 移除/);
+  assert.match(buildContextAlertTooltip([res.active[0]], 500), /28%/);
+});
+
+test('context-water keys Alma by full thread ID so similar prefixes do not mis-pin active session', () => {
+  const now = Date.now();
+  const res = evaluateContextWater({
+    now,
+    activeThreadId: 'th-common-AAA',
+    records: [
+      {
+        source: 'alma', sessionId: 'th-common-AAA', project: 'coding',
+        inputTokens: 20_000, contextTokens: 20_000, ts: now - 5_000,
+      },
+      {
+        source: 'alma', sessionId: 'th-common-BBB', project: 'coding',
+        inputTokens: 430_000, contextTokens: 430_000, ts: now - 3_000,
+      },
+    ],
+  });
+  assert.equal(res.active.length, 2);
+  assert.equal(res.active.find(s => s.session === 'th-common-AAA')?.isActiveThread, true);
+  assert.equal(res.active.find(s => s.session === 'th-common-BBB')?.isActiveThread, undefined);
+  assert.equal(res.level, 'warn', 'only genuinely large single-request context should warn');
+});
+
 test('computeBudgetStatus and mergeThemeStylesPatch preserve existing styles and user font', () => {
   const b = computeBudgetStatus(8.5, 50, { dailyBudgetUsd: 10, monthlyBudgetUsd: 200 });
   assert.equal(b.level, 'warn');
@@ -900,4 +1007,1955 @@ test('release gate: no legacy brand assets, no private paths and full theme gall
   }
   assert.match(readFileSync(join(ROOT, 'README.md'), 'utf8'), /README\.zh-CN\.md/, 'English README must link to Chinese README');
   assert.match(readFileSync(join(ROOT, 'README.zh-CN.md'), 'utf8'), /README\.md/, 'Chinese README must link to English README');
+});
+
+// Minimal 8-bit RGBA PNG decoder (no deps) so the brand-icon gate can assert real pixel facts.
+const decodePngRgba = (buf) => {
+  let pos = 8;
+  let width = 0, height = 0, bitDepth = 0, colorType = 0;
+  const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    pos += 12 + len;
+  }
+  if (bitDepth !== 8 || colorType !== 6) {
+    throw new Error(`assets/icon.png must be an 8-bit RGBA PNG (got bitDepth=${bitDepth} colorType=${colorType})`);
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const bpp = 4;
+  const stride = width * 4;
+  const out = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? out[y * stride + x - bpp] : 0;
+      const b = y > 0 ? out[(y - 1) * stride + x] : 0;
+      const c = x >= bpp && y > 0 ? out[(y - 1) * stride + x - bpp] : 0;
+      let v = line[x];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += b;
+      else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) {
+        const pp = a + b - c;
+        const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      out[y * stride + x] = v & 0xff;
+    }
+  }
+  return { width, height, data: out };
+};
+
+const brandIconLinear = (v) => {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+const brandIconLuminance = ([r, g, b]) => 0.2126 * brandIconLinear(r) + 0.7152 * brandIconLinear(g) + 0.0722 * brandIconLinear(b);
+const brandIconContrast = (l1, l2) => (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+
+test('brand icon geometry stays single-source across assets/icon.svg, panel/icons.js and main.ts TOOLBAR_ICON_SVG', () => {
+  const pathDs = (svg) => [...svg.matchAll(/<path\b[^>]*\bd="([^"]+)"/g)].map((m) => m[1].trim());
+  const svg = readFileSync(join(ROOT, 'assets/icon.svg'), 'utf8');
+  const iconsJs = readFileSync(join(ROOT, 'panel/icons.js'), 'utf8');
+  const mainTs = readFileSync(join(ROOT, 'main.ts'), 'utf8');
+  const problems = [];
+
+  // assets/icon.svg: Lucide-style single-colour line mark — no plate, no gradient, no hardcoded colour.
+  if (/<rect\b/i.test(svg)) problems.push('assets/icon.svg contains a rect plate');
+  if (/Gradient/i.test(svg)) problems.push('assets/icon.svg contains a gradient');
+  if (/#[0-9a-fA-F]{3,8}\b/.test(svg)) problems.push('assets/icon.svg hardcodes a hex colour (must use currentColor)');
+  if (!/stroke="currentColor"/.test(svg)) problems.push('assets/icon.svg does not stroke with currentColor');
+  if (!/viewBox="0 0 24 24"/.test(svg)) problems.push('assets/icon.svg is not on the 24 grid');
+
+  // Slice brand: .. refresh: so the extraction survives any quote/concatenation style.
+  const brandStart = iconsJs.indexOf('brand:');
+  const brandEnd = brandStart >= 0 ? iconsJs.indexOf('refresh:', brandStart) : -1;
+  const brandSvg = brandEnd > brandStart ? iconsJs.slice(brandStart, brandEnd) : '';
+  const toolbarBlock = mainTs.match(/const TOOLBAR_ICON_SVG =([\s\S]*?);\r?\n/);
+  if (!brandSvg) problems.push('panel/icons.js does not define UI_SVG.brand');
+  if (!toolbarBlock) problems.push('main.ts does not define TOOLBAR_ICON_SVG');
+  const toolbarSvg = toolbarBlock ? toolbarBlock[1] : '';
+
+  const assetDs = pathDs(svg);
+  if (assetDs.length === 0) problems.push('assets/icon.svg carries no path data');
+  const compare = (name, ds) => {
+    if (ds.join('|') === assetDs.join('|')) return;
+    problems.push(`${name} path data differs from assets/icon.svg (expected [${assetDs.join(' ; ')}], got [${ds.join(' ; ')}])`);
+  };
+  if (brandSvg) compare('panel/icons.js UI_SVG.brand', pathDs(brandSvg));
+  if (toolbarBlock) compare('main.ts TOOLBAR_ICON_SVG', pathDs(toolbarSvg));
+  // Lucide-style attribute contract on all three theme-adaptive vectors.
+  const lucideAttrs = ['stroke="currentColor"', 'viewBox="0 0 24 24"', 'stroke-width="2"', 'fill="none"', 'stroke-linecap="round"', 'stroke-linejoin="round"'];
+  for (const [name, block] of [['assets/icon.svg', svg], ['panel/icons.js UI_SVG.brand', brandSvg], ['main.ts TOOLBAR_ICON_SVG', toolbarSvg]]) {
+    if (!block) continue;
+    for (const attr of lucideAttrs) {
+      if (!block.includes(attr)) problems.push(`${name} is missing ${attr}`);
+    }
+  }
+
+  // assets/icon.png: transparent background + a single ink colour legible on both light and dark chrome.
+  const png = decodePngRgba(readFileSync(join(ROOT, 'assets/icon.png')));
+  let transparent = 0;
+  let opaque = 0;
+  const opaqueColors = new Map();
+  for (let i = 0; i < png.data.length; i += 4) {
+    const alpha = png.data[i + 3];
+    if (alpha === 0) transparent++;
+    if (alpha >= 250) {
+      opaque++;
+      const key = `${png.data[i]},${png.data[i + 1]},${png.data[i + 2]}`;
+      opaqueColors.set(key, (opaqueColors.get(key) || 0) + 1);
+    }
+  }
+  const totalPixels = png.width * png.height;
+  if (transparent / totalPixels < 0.25) {
+    problems.push(`assets/icon.png has no transparent background (${transparent}/${totalPixels} alpha=0 pixels) — an opaque plate shows up as a white box on dark themes`);
+  }
+  if (opaque === 0) {
+    problems.push('assets/icon.png has no opaque ink pixels');
+  } else {
+    const sorted = [...opaqueColors.entries()].sort((x, y) => y[1] - x[1]);
+    const [inkKey] = sorted[0];
+    const ink = inkKey.split(',').map(Number);
+    const within = [...opaqueColors.entries()].reduce((n, [k, c]) => {
+      const [r, g, b] = k.split(',').map(Number);
+      return n + (Math.max(Math.abs(r - ink[0]), Math.abs(g - ink[1]), Math.abs(b - ink[2])) <= 8 ? c : 0);
+    }, 0);
+    if (within / opaque < 0.9) {
+      problems.push(`assets/icon.png opaque pixels are not a single ink colour (${opaqueColors.size} distinct RGB, dominant ${inkKey} covers ${((within / opaque) * 100).toFixed(1)}%)`);
+    }
+    const inkLum = brandIconLuminance(ink);
+    const onWhite = brandIconContrast(inkLum, brandIconLuminance([255, 255, 255]));
+    const onDark = brandIconContrast(inkLum, brandIconLuminance([0x16, 0x16, 0x1a]));
+    if (onWhite < 3 || onDark < 3) {
+      problems.push(`assets/icon.png ink ${inkKey} is not legible on both backgrounds (on #ffffff ${onWhite.toFixed(2)}:1, on #16161a ${onDark.toFixed(2)}:1, need >=3:1 each)`);
+    }
+  }
+
+  assert.deepEqual(problems, [], `brand icon single-source gate failed:\n- ${problems.join('\n- ')}`);
+});
+
+test('alma-source prefers agent_op_traces.context_tokens and over200k pricing is not triggered by cumulative usage', async () => {
+  const { dir, dbPath } = createTempAlmaFixture();
+  const alma = createAlmaSourceScanner(dir);
+  const book = createPriceBook(dir);
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE agent_op_traces (
+        id TEXT PRIMARY KEY, message_id TEXT, thread_id TEXT,
+        model TEXT, context_tokens INTEGER, updated_at TEXT
+      );
+    `);
+    db.prepare('INSERT INTO agent_op_traces VALUES (?, ?, ?, ?, ?, ?)').run(
+      'op-1', 'm-1', 'th-1', 'armor/auto-deepseek-v4.1-flash', 113_683, '2026-12-28T03:00:05.000Z'
+    );
+    db.prepare('INSERT INTO agent_op_traces VALUES (?, ?, ?, ?, ?, ?)').run(
+      'op-1b', 'm-1', 'th-1', 'armor/auto-deepseek-v4.1-flash', 108_214, '2026-12-28T03:00:06.000Z'
+    );
+    // 模拟整轮多步累计 1,504,188（含缓存 1,283,712），真实单步上下文仅 108,214
+    db.prepare('UPDATE usage_records SET input_tokens = ?, cached_input_tokens = ?, total_tokens = ? WHERE id = ?')
+      .run(1_504_188, 1_283_712, 1_505_188, 'u-1');
+    db.prepare('UPDATE providers SET available_models = ? WHERE id = ?').run(JSON.stringify([{
+      id: 'armor/auto-deepseek-v4.1-flash',
+      capabilities: {
+        contextWindow: 1_048_576,
+        pricing: {
+          input: 0.3, output: 1.2, cacheRead: 0.01,
+          over200k: { input: 0.6, output: 2.4, cacheRead: 0.02 },
+        },
+      },
+    }]), 'magpie');
+    db.close();
+
+    const res = await alma.scan({ almaDbPath: dbPath, includeAlmaAux: true, dedupeAlmaAcp: true });
+    assert.equal(res.stats.mainCount, 2, 'scalar subquery must not duplicate usage_records rows');
+    const u1 = res.records.find(r => r.id === 'alma:u-1');
+    assert.equal(u1.contextTokens, 108_214, 'latest agent_op_traces.context_tokens must win');
+    book.setHostPrices(alma.getPricingCatalog());
+    const cost = book.estimateTurnCost(u1);
+    assert.equal(cost.over200k, false, 'cumulative multi-step input must not trigger over200k tier');
+  } finally {
+    alma.dispose();
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('report passes activeThreadContext and global max top is never masked by active[0]', () => {
+  const now = Date.now();
+  const records = [
+    {
+      source: 'alma', sessionId: 'th-current', sessionTitle: '当前会话', project: 'coding',
+      inputTokens: 10_000, cacheReadTokens: 20_000, contextTokens: 32_000,
+      contextWindow: 400_000, ts: now - 2_000,
+    },
+    {
+      source: 'alma', sessionId: 'th-real-danger', sessionTitle: '高危会话', project: 'coding',
+      inputTokens: 520_000, cacheReadTokens: 0, contextTokens: 520_000,
+      contextWindow: 1_000_000, ts: now - 4_000,
+    },
+  ];
+  const cw = evaluateContextWatermark(records, now, 400, 500, {
+    activeThreadId: 'th-current',
+    almaActiveThreads: [{ id: 'th-current' }],
+  });
+  assert.equal(cw.active[0].isActiveThread, true);
+  assert.equal(cw.active[0].contextTokens, 32_000);
+  assert.equal(cw.top.contextTokens, 520_000, 'top must be global max, not active[0]');
+  assert.equal(cw.level, 'danger', 'active[0] low watermark must not mask other dangerous sessions');
+  assert.equal(cw.exceeded.length, 1);
+
+  // 原生 context-usage 真值补入当前会话（无 usage_records 行时也不漏报）
+  const native = evaluateContextWatermark([], now, 400, 500, {
+    activeThreadId: 'th-native',
+    activeThreadContext: { threadId: 'th-native', contextTokens: 36_069, contextWindow: 400_000, title: '插件' },
+  });
+  assert.equal(native.active.length, 1);
+  assert.equal(native.active[0].isActiveThread, true);
+  assert.equal(native.active[0].contextTokens, 36_069);
+  assert.equal(native.active[0].contextWindow, 400_000);
+  assert.equal(native.level, 'normal');
+});
+
+test('monitor contextPeak uses real per-step context and ignores subagent streams', () => {
+  const now = Date.now();
+  const snap = buildMonitorSnapshot([
+    {
+      source: 'alma', sessionId: 'th-1', model: 'test',
+      inputTokens: 1_390_476, cacheReadTokens: 1_283_712, contextTokens: 113_683,
+      contextWindow: 1_000_000, outputTokens: 2_000, ts: now - 3_000,
+    },
+    {
+      source: 'alma', sessionId: 'th-1', model: 'test', isSubagent: true,
+      inputTokens: 600_000, cacheReadTokens: 0, contextTokens: 600_000,
+      contextWindow: 1_000_000, outputTokens: 1_000, ts: now - 2_000,
+    },
+  ], { now });
+  assert.equal(snap.totals.contextPeak, 113_683, 'contextPeak must use real single-step context, not cumulative input');
+  assert.equal(snap.totals.contextPct, 11);
+  assert.equal(snap.sessions[0].contextPeak, 113_683);
+});
+
+test('scanner normalizes inclusive cached input for Gemini and OpenAI compatible payloads', () => {
+  const gemini = parseJsonlLine(
+    JSON.stringify({ usageMetadata: { promptTokenCount: 1000, cachedContentTokenCount: 600, candidatesTokenCount: 100 } }),
+    'gemini', '/tmp/gemini.jsonl'
+  );
+  assert.equal(gemini.inputTokens, 400, 'Gemini promptTokenCount includes cachedContentTokenCount');
+  assert.equal(gemini.cacheReadTokens, 600);
+
+  const openai = parseJsonlLine(
+    JSON.stringify({ usage: { prompt_tokens: 1000, cached_tokens: 600, completion_tokens: 100 } }),
+    'extra', '/tmp/extra.jsonl'
+  );
+  assert.equal(openai.inputTokens, 400, 'OpenAI prompt_tokens includes cached_tokens');
+  assert.equal(openai.cacheReadTokens, 600);
+
+  const claude = parseJsonlLine(
+    JSON.stringify({ usage: { input_tokens: 400, cache_read_input_tokens: 600, output_tokens: 100 } }),
+    'claude', '/tmp/claude.jsonl'
+  );
+  assert.equal(claude.inputTokens, 400, 'Claude input_tokens is already fresh input');
+  assert.equal(claude.cacheReadTokens, 600);
+});
+
+function writeHerdrFixture(lines) {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-my-herdr-'));
+  const file = join(dir, 'transcript.jsonl');
+  writeFileSync(file, `${lines.map(l => typeof l === 'string' ? l : JSON.stringify(l)).join('\n')}\n`);
+  return { dir, file };
+}
+
+test('herdr Claude: dedupes split message.id usage, skips isSidechain, honors turn_duration', () => {
+  const { dir, file } = writeHerdrFixture([
+    { type: 'user', uuid: 'u1', timestamp: '2026-12-29T01:00:00.000Z', message: { role: 'user', content: '修复 <system-reminder>内部提示</system-reminder> 登录问题' } },
+    { type: 'assistant', uuid: 'a1', requestRef: 'r1', timestamp: '2026-12-29T01:00:01.000Z', message: { id: 'msg_1', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, cache_read_input_tokens: 4000, cache_creation_input_tokens: 2000, output_tokens: 500, output_tokens_details: { thinking_tokens: 100 } }, content: [{ type: 'thinking', thinking: 'x' }] } },
+    { type: 'assistant', uuid: 'a2', requestRef: 'r1', timestamp: '2026-12-29T01:00:01.100Z', message: { id: 'msg_1', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, cache_read_input_tokens: 4000, cache_creation_input_tokens: 2000, output_tokens: 500, output_tokens_details: { thinking_tokens: 100 } }, content: [{ type: 'text', text: 'ok' }] } },
+    { type: 'assistant', uuid: 'side', isSidechain: true, timestamp: '2026-12-29T01:00:01.200Z', message: { id: 'msg_side', model: 'claude-sonnet-4-6', usage: { input_tokens: 900_000, output_tokens: 99_000 }, content: [] } },
+    { type: 'system', subtype: 'turn_duration', durationMs: 4000, timestamp: '2026-12-29T01:00:04.000Z' },
+    { type: 'user', uuid: 'u2', timestamp: '2026-12-29T01:00:05.000Z', message: { role: 'user', content: '第二轮' } },
+    { type: 'assistant', uuid: 'a3', timestamp: '2026-12-29T01:00:06.000Z', message: { id: 'msg_2', model: 'claude-sonnet-4-6', usage: { input_tokens: 200, cache_read_input_tokens: 800, output_tokens: 100 }, content: [] } },
+  ]);
+  try {
+    const res = parseHerdrTurnsFromFile(file, { agent: 'claude', sessionId: 'claude-s1', priceBook: { estimateTurnCost: () => ({ usd: 0.01, unpriced: false, over200k: false }) } });
+    assert.equal(Array.isArray(res), true);
+    assert.equal(res.length, 2);
+    const t = res[res.length - 1];
+    assert.ok(t.title.includes('修复') && t.title.includes('登录问题') && !t.title.includes('system-reminder'));
+    assert.equal(t.stepCount, 1, 'identical message.id split lines must be deduped');
+    assert.equal(t.inputTokens, 1000);
+    assert.equal(t.cacheReadTokens, 4000);
+    assert.equal(t.cacheWriteTokens, 2000);
+    assert.equal(t.totalInputTokens, 7000);
+    assert.equal(t.outputTokens, 500);
+    assert.equal(t.thinkingTokens, 100);
+    assert.equal(t.cacheHitRate, 80, 'cacheHitRate denominator excludes cacheWrite');
+    assert.equal(t.totalTokens, 7500);
+    assert.equal(t.durationMs, 4000);
+    assert.equal(t.durationEstimated, false);
+    assert.equal(t.peakTokPerSec, null);
+    assert.equal(t.avgTokPerSec, 125);
+    assert.equal(t.peakContextTokens, 7000, 'sidechain usage must not inflate peak context');
+    assert.equal(t.stepCount, 1);
+    const cached = parseHerdrTurnsFromFile(file, {
+      agent: 'claude', sessionId: 'claude-s1',
+      priceBook: { estimateTurnCost: () => ({ usd: 0.01, unpriced: false, over200k: false }) }
+    });
+    assert.equal(cached.length, res.length, 'mtime+size unchanged must hit raw parse cache');
+    assert.equal(cached[res.length - 1].stepCount, 1, 'cached raw turns must stay deduped');
+    const relabeled = parseHerdrTurnsFromFile(file, {
+      agent: 'claude', sessionId: 'claude-s1',
+      turnsMeta: [{ id: 'u1', text: '清洗后的标题' }],
+      priceBook: { estimateTurnCost: () => ({ usd: 0.5, unpriced: false, over200k: false }) }
+    });
+    assert.equal(relabeled[relabeled.length - 1].title, '清洗后的标题', 'turnsMeta changes must refresh cached result');
+    assert.equal(relabeled[relabeled.length - 1].usd, 0.5, 'priceBook changes must refresh cached result');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('herdr pricing is computed per deduplicated step so cumulative input never triggers >200k tier', () => {
+  const calls = [];
+  const priceBook = {
+    estimateTurnCost: rec => {
+      const ctx = Number(rec.contextTokens || 0) ||
+        (Number(rec.inputTokens || 0) + Number(rec.cacheReadTokens || 0) + Number(rec.cacheWriteTokens || 0));
+      calls.push(ctx);
+      return { usd: ctx > 200_000 ? 99 : (ctx / 1e6), unpriced: false, over200k: ctx > 200_000 };
+    }
+  };
+  const steps = [0, 1, 2].map(i => ({
+    turnId: 'turn-pricing', ts: 1000 + i * 1000,
+    inputTokens: 80_000, cacheReadTokens: 20_000, cacheWriteTokens: 0,
+    outputTokens: 500, durationMs: 1000
+  }));
+  const res = buildTurnsFromRecords(steps, { priceBook, turnsMeta: [{ text: '多步长对话' }] });
+  assert.equal(res.length, 1);
+  const t = res[0];
+  assert.equal(t.totalInputTokens, 300_000, 'cumulative input exceeds 200k');
+  assert.equal(t.peakContextTokens, 100_000, 'single-step context stays under 200k');
+  assert.equal(t.over200k, false);
+  assert.equal(calls.every(c => c <= 200_000), true, 'estimateTurnCost must receive per-step context only');
+  assert.equal(t.usd, 0.3);
+});
+
+test('herdr Antigravity: USER_INPUT / PLANNER_RESPONSE and step_index rewind filtering', () => {
+  const { dir, file } = writeHerdrFixture([
+    { step_index: 0, type: 'USER_INPUT', created_at: '2026-12-29T01:00:00Z', content: '<USER_REQUEST>第一轮任务</USER_REQUEST>' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:01Z', model: 'gemini-3', input_tokens: 1000, cache_read_tokens: 200, output_tokens: 50 },
+    { step_index: 2, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:02Z', model: 'gemini-3', input_tokens: 999_999, output_tokens: 999 },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:03Z', model: 'gemini-3', input_tokens: 1500, cache_read_tokens: 300, output_tokens: 80 },
+    { step_index: 2, type: 'USER_INPUT', created_at: '2026-12-29T01:00:04Z', content: '<USER_REQUEST>第二轮任务</USER_REQUEST><ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>' },
+    { step_index: 3, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:06Z', model: 'gemini-3', input_tokens: 2000, cache_read_tokens: 500, output_tokens: 120 },
+  ]);
+  try {
+    const agyDb = { timings: new Map([[1, { ttftMs: 240, durMs: 1200 }], [3, { ttftMs: 310, durMs: 1800 }]]) };
+    const res = parseHerdrTurnsFromFile(file, { agent: 'agy', sessionId: 'agy-s1', agyDb, priceBook: { estimateTurnCost: () => ({ usd: 0.02, unpriced: false, over200k: false }) } });
+    assert.equal(Array.isArray(res), true);
+    assert.equal(res.length, 2);
+    const t1 = res[res.length - 1];
+    assert.equal(t1.title, '第一轮任务');
+    assert.equal(t1.inputTokens, 1500, 'rewound step_index 2 must be dropped, last step 1 wins');
+    assert.equal(t1.cacheReadTokens, 300);
+    assert.equal(t1.outputTokens, 80);
+    assert.equal(t1.stepCount, 1);
+    assert.equal(t1.ttftMs, 240, 'measured agy DB TTFT is used when available');
+    assert.equal(t1.durationMs, 1200);
+    assert.equal(t1.durationEstimated, false);
+    assert.equal(t1.peakTokPerSec, null);
+    const t2 = res[0];
+    assert.equal(t2.title, '第二轮任务');
+    assert.equal(t2.inputTokens, 2000);
+    assert.equal(t2.outputTokens, 120);
+    assert.equal(t2.ttftMs, 310);
+    assert.equal(t2.missingMetrics.includes('peakTokPerSec'), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('herdr 9 metrics display — for unrecorded TTFT/peak speed and null speed outliers', () => {
+  const { dir, file } = writeHerdrFixture([
+    { type: 'user', uuid: 'u1', timestamp: '2026-12-29T01:00:00.000Z', message: { content: '快速轮次' } },
+    { type: 'assistant', uuid: 'a1', timestamp: '2026-12-29T01:00:00.010Z', message: { id: 'm1', model: 'm', usage: { input_tokens: 100, output_tokens: 50_000 }, content: [] } },
+    { type: 'system', subtype: 'turn_duration', durationMs: 100, timestamp: '2026-12-29T01:00:00.100Z' },
+    { type: 'user', uuid: 'u2', timestamp: '2026-12-29T01:00:01.000Z', message: { content: '无耗时轮次' } },
+    { type: 'assistant', uuid: 'a2', timestamp: '2026-12-29T01:00:01.100Z', message: { id: 'm2', model: 'm', usage: { input_tokens: 10, output_tokens: 20 }, content: [] } },
+  ]);
+  try {
+    const res = parseHerdrTurnsFromFile(file, { agent: 'claude' });
+    assert.equal(res.length, 2);
+    const fast = res.find(t => t.title === '快速轮次');
+    const slow = res.find(t => t.title === '无耗时轮次');
+    assert.equal(fast.avgTokPerSec, null, '>10k tok/s outlier must render as —');
+    assert.equal(fast.peakTokPerSec, null);
+    assert.equal(fast.durationMs, 100);
+    assert.equal(slow.avgTokPerSec, null, 'missing duration must render as —');
+    assert.equal(slow.durationEstimated, true);
+    assert.equal(slow.peakTokPerSec, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('herdr Claude filters command pseudo-user lines without ghost turns or tag titles', () => {
+  const { dir, file } = writeHerdrFixture([
+    { type: 'user', uuid: 'cmd', timestamp: '2026-12-29T01:00:00.000Z', message: { role: 'user', content: '<command-name>/plan</command-name><command-message>plan</command-message><command-args>检查登录与权限</command-args>' } },
+    { type: 'user', uuid: 'stdout', timestamp: '2026-12-29T01:00:00.100Z', message: { role: 'user', content: '<local-command-stdout>Turned on plan mode</local-command-stdout>' } },
+    { type: 'assistant', uuid: 'a1', timestamp: '2026-12-29T01:00:01.000Z', message: { id: 'm1', model: 'm', usage: { input_tokens: 100, output_tokens: 50 }, content: [] } },
+    { type: 'user', uuid: 'u2', timestamp: '2026-12-29T01:00:05.000Z', message: { role: 'user', content: '真实第二轮' } },
+    { type: 'assistant', uuid: 'a2', timestamp: '2026-12-29T01:00:06.000Z', message: { id: 'm2', model: 'm', usage: { input_tokens: 30, output_tokens: 10 }, content: [] } },
+    { type: 'user', uuid: 'cmd-only', timestamp: '2026-12-29T01:00:08.000Z', message: { role: 'user', content: '<local-command-stdout>No steps here</local-command-stdout>' } },
+  ]);
+  try {
+    const turns = parseHerdrTurnsFromFile(file, { agent: 'claude', sessionId: 'claude-cmd' });
+    assert.equal(turns.length, 2, 'command pseudo lines must not create ghost turns');
+    assert.ok(turns.every(t => t.stepCount > 0));
+    const cmdTurn = turns.find(t => t.title.includes('检查登录与权限'));
+    assert.ok(cmdTurn, 'command-args must become a clean title');
+    assert.equal(cmdTurn.title.includes('<'), false);
+    assert.equal(cmdTurn.outputTokens, 50, 'usage after command pseudo lines must be retained');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('herdr agy duration is summed over deduplicated steps and agyDb changes refresh cache', () => {
+  const { dir, file } = writeHerdrFixture([
+    { step_index: 0, type: 'USER_INPUT', created_at: '2026-12-29T01:00:00Z', content: '<USER_REQUEST>任务</USER_REQUEST>' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:01Z', model: 'gemini-3', input_tokens: 100, output_tokens: 20 },
+    { step_index: 2, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:02Z', model: 'gemini-3', input_tokens: 200, output_tokens: 30 },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-12-29T01:00:03Z', model: 'gemini-3', input_tokens: 150, output_tokens: 25 },
+  ]);
+  try {
+    const db1 = { timings: new Map([[1, { ttftMs: 100, durMs: 1000 }], [2, { ttftMs: 200, durMs: 2000 }]]) };
+    const turns1 = parseHerdrTurnsFromFile(file, { agent: 'agy', sessionId: 'agy-dur', agyDb: db1 });
+    assert.equal(turns1.length, 1);
+    assert.equal(turns1[0].durationMs, 1000, 'rewound step_index 2 and earlier step 1 must not inflate duration');
+    assert.equal(turns1[0].durationEstimated, false);
+    const db2 = { timings: new Map([[1, { ttftMs: 100, durMs: 4000 }], [2, { ttftMs: 200, durMs: 2000 }]]) };
+    const turns2 = parseHerdrTurnsFromFile(file, { agent: 'agy', sessionId: 'agy-dur', agyDb: db2 });
+    assert.equal(turns2[0].durationMs, 4000, 'agyDb timing changes must invalidate raw cache');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('monitor detects Alma vs herdr sessions with running/recent priority and auto resolution', () => {
+  const now = Date.now();
+  const herdrSessions = [
+    { paneId: 'hc:t1', sessionId: 'h-recent', tab: 'YBT-测试', title: '修复登录', agent: 'claude', status: 'idle', file: '/tmp/a.jsonl' },
+    { paneId: 'hc:t2', sessionId: 'h-running', tab: 'YBT-开发', title: '', agent: 'agy', status: 'working', file: '/tmp/b.jsonl' },
+  ];
+  const records = [
+    { source: 'claude', sessionId: 'h-recent', inputTokens: 100, outputTokens: 20, ts: now - 5_000 },
+    { source: 'antigravity', sessionId: 'h-running', inputTokens: 80, outputTokens: 10, ts: now - 10_000 },
+    { source: 'alma', sessionId: 'a-1', inputTokens: 50, outputTokens: 5, ts: now - 20_000 },
+  ];
+  // 1) running herdr wins even when Alma was activated most recently
+  let snap = buildMonitorSnapshot(records, {
+    now, sessionId: 'auto', herdrSessions,
+    activeThreadId: 'a-1', lastAlmaActivatedAt: now - 1_000
+  });
+  assert.equal(snap.detectedSession.sessionId, 'h-running');
+  assert.equal(snap.detectedSession.kind, 'herdr');
+  assert.equal(snap.detectedSession.label, 'YBT-开发');
+  assert.equal(snap.detectedSession.herdrAgent, 'agy');
+  assert.equal(snap.detectedSession.herdrStatus, 'working');
+  assert.equal(snap.selectedSession, 'h-running', 'auto resolves to detectedSession');
+
+  // 2) recent herdr record newer than last Alma activation wins over active Alma thread
+  snap = buildMonitorSnapshot(records, {
+    now, sessionId: 'auto', herdrSessions: [herdrSessions[0]],
+    activeThreadId: 'a-1', lastAlmaActivatedAt: now - 10_000
+  });
+  assert.equal(snap.detectedSession.sessionId, 'h-recent');
+  assert.equal(snap.detectedSession.label, 'YBT-测试');
+
+  // 3) when no active herdr, active Alma thread wins
+  snap = buildMonitorSnapshot(records, {
+    now, sessionId: 'auto', herdrSessions: [],
+    activeThreadId: 'a-1', lastAlmaActivatedAt: now - 1_000
+  });
+  assert.equal(snap.detectedSession.sessionId, 'a-1');
+  assert.equal(snap.detectedSession.kind, 'alma');
+  assert.equal(snap.detectedSession.isActiveThread, true);
+  assert.equal(snap.selectedSession, 'a-1');
+});
+
+test('herdr route keeps 12 permissions and only two monitor sub-tabs', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.permissions.length, 12);
+  assert.ok(manifest.permissions.includes('network:localhost'));
+  assert.ok(manifest.permissions.includes('filesystem:read'));
+  const html = readFileSync(join(ROOT, 'panel/index.html'), 'utf8');
+  const subTabs = html.match(/id="monSubTabs"[\s\S]*?<\/div>/)?.[0] || '';
+  assert.equal((subTabs.match(/<button\b/g) || []).length, 2, 'no third sub-tab may be added');
+});
+
+test('every data-ico and UI_SVG.* reference resolves to an icon defined in panel/icons.js', () => {
+  const iconsJs = readFileSync(join(ROOT, 'panel/icons.js'), 'utf8');
+  const blockStart = iconsJs.indexOf('const UI_SVG = {');
+  const blockEnd = blockStart >= 0 ? iconsJs.indexOf('\n  };', blockStart) : -1;
+  const block = blockEnd > blockStart ? iconsJs.slice(blockStart, blockEnd) : '';
+  assert.ok(block, 'panel/icons.js does not define UI_SVG');
+  const hasIcon = (name) => new RegExp(`(^|[\\s{,])${name}\\s*:`).test(block);
+
+  const problems = [];
+  const html = readFileSync(join(ROOT, 'panel/index.html'), 'utf8');
+  for (const m of html.matchAll(/data-ico="([^"]+)"/g)) {
+    if (!hasIcon(m[1])) problems.push(`panel/index.html data-ico="${m[1]}" has no UI_SVG.${m[1]}`);
+  }
+  for (const file of readdirSync(join(ROOT, 'panel'))) {
+    if (!file.endsWith('.js')) continue;
+    const src = readFileSync(join(ROOT, 'panel', file), 'utf8');
+    for (const m of src.matchAll(/UI_SVG\.([A-Za-z0-9_]+)/g)) {
+      if (!hasIcon(m[1])) problems.push(`panel/${file} references UI_SVG.${m[1]} which is not defined`);
+    }
+  }
+  assert.equal(problems.length, 0, `icon references without a definition:\n- ${[...new Set(problems)].join('\n- ')}`);
+});
+
+test('OKLCH 8-colour palette gate locks the approved hues, ΔE and contrast in panel/icons.js', () => {
+  const expectedLight = ['#904D49', '#AC7F49', '#626927', '#549A76', '#00717C', '#5E8DBE', '#675891', '#AE739A'];
+  const expectedDark = ['#CA827C', '#EABA83', '#969F5D', '#8FD7B0', '#49A8B3', '#97C9FD', '#9C8DCA', '#ECAED7'];
+  const sandbox = { window: {} };
+  runInNewContext(readFileSync(join(ROOT, 'panel/icons.js'), 'utf8'), sandbox);
+  const icons = sandbox.window.OMT_ICONS;
+  assert.ok(icons, 'panel/icons.js does not expose window.OMT_ICONS');
+  const problems = [];
+
+  const linear = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const srgb = (hex) => {
+    const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+    return m ? [1, 3, 5].map(i => linear(parseInt(m[1].slice(i - 1, i + 1), 16) / 255)) : null;
+  };
+  const luminance = (hex) => {
+    const [r, g, b] = srgb(hex);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const hi = Math.max(luminance(a), luminance(b));
+    const lo = Math.min(luminance(a), luminance(b));
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const lab = (hex) => {
+    const [r, g, b] = srgb(hex);
+    const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+    const f = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+  };
+  const deltaE76 = (a, b) => {
+    const [la, lb] = [lab(a), lab(b)];
+    if (!la || !lb) return 0;
+    return Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2]);
+  };
+  const oklchHue = (hex) => {
+    const [r, g, b] = srgb(hex);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    const bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    return (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360;
+  };
+
+  for (const [name, actual, expected, bg, minContrast] of [
+    ['PALETTE_LIGHT', icons.PALETTE_LIGHT, expectedLight, '#F4F5F7', 3],
+    ['PALETTE_DARK', icons.PALETTE_DARK, expectedDark, '#1E2530', 4.5]
+  ]) {
+    if (!Array.isArray(actual) || actual.length !== 8 || actual.join(',') !== expected.join(',')) {
+      problems.push(`${name} must equal [${expected.join(', ')}], got [${Array.isArray(actual) ? actual.join(', ') : actual}]`);
+      continue;
+    }
+    let minDe = Infinity;
+    let minHue = Infinity;
+    let minCr = Infinity;
+    for (let i = 0; i < 8; i++) {
+      minCr = Math.min(minCr, contrast(actual[i], bg));
+      const h1 = oklchHue(actual[i]);
+      const h2 = oklchHue(actual[(i + 1) % 8]);
+      const dh = Math.abs(h1 - h2);
+      minHue = Math.min(minHue, Math.min(dh, 360 - dh));
+      for (let j = i + 1; j < 8; j++) minDe = Math.min(minDe, deltaE76(actual[i], actual[j]));
+    }
+    if (minHue < 40) problems.push(`${name} adjacent OKLCH hue gap ${minHue.toFixed(2)}° < 40°`);
+    if (minDe < 25) problems.push(`${name} pairwise ΔE76 ${minDe.toFixed(2)} < 25`);
+    if (minCr < minContrast) problems.push(`${name} contrast against ${bg} ${minCr.toFixed(2)}:1 < ${minContrast}:1`);
+  }
+  if (icons.MIN_SERIES_DELTA_E !== 25) problems.push(`MIN_SERIES_DELTA_E must be 25, got ${icons.MIN_SERIES_DELTA_E}`);
+  if (icons.SERIES_ORDER?.join(',') !== '0,5,2,7,4,1,6,3') {
+    problems.push(`SERIES_ORDER must be [0,5,2,7,4,1,6,3], got [${icons.SERIES_ORDER}]`);
+  }
+
+  // Semantic success colour must stay visually distinct from the categorical jade slot.
+  const css = readFileSync(join(ROOT, 'panel/styles.css'), 'utf8');
+  const okLight = css.match(/--ok:\s*(#[0-9a-fA-F]{6})\s*;/)?.[1];
+  const okDark = [...css.matchAll(/--ok:\s*(#[0-9a-fA-F]{6})\s*;/g)].map(m => m[1])[1];
+  if (okLight !== '#065F46') problems.push(`light --ok must be #065F46, got ${okLight}`);
+  for (const [name, ok, pal] of [['light', okLight, expectedLight], ['dark', okDark, expectedDark]]) {
+    if (!ok) { problems.push(`${name} --ok is missing`); continue; }
+    const minDe = Math.min(...pal.map(c => deltaE76(ok, c)));
+    if (minDe < 23) problems.push(`${name} --ok ΔE76 vs categorical palette ${minDe.toFixed(2)} < 23`);
+  }
+  assert.equal(problems.length, 0, `palette gate failed:\n- ${problems.join('\n- ')}`);
+});
+
+// 轻量 DOM 桩，用于在 node:vm 中直接执行 panel/*.js 并验证 10 项渲染/交互口径
+function createPanelEnv() {
+  const html = readFileSync(join(ROOT, 'panel/index.html'), 'utf8');
+  const byId = new Map();
+  let doc;
+  class ClassList {
+    constructor(initial = '') { this.set = new Set(String(initial).split(/\s+/).filter(Boolean)); }
+    add(...xs) { xs.forEach(x => this.set.add(x)); }
+    remove(...xs) { xs.forEach(x => this.set.delete(x)); }
+    contains(x) { return this.set.has(x); }
+    toggle(x, force) {
+      const on = force === undefined ? !this.set.has(x) : Boolean(force);
+      if (on) this.set.add(x); else this.set.delete(x);
+      return on;
+    }
+  }
+  class El {
+    constructor(id = '', tag = 'div') {
+      this.id = id; this.tagName = tag.toUpperCase();
+      this._innerHTML = ''; this._textContent = '';
+      this.style = { display: '', props: {}, setProperty(k, v) { this.props[k] = v; } };
+      this.dataset = {}; this.title = ''; this.value = '';
+      this.classList = new ClassList();
+      this.children = []; this.listeners = {}; this.attrs = {}; this._qcache = new Map();
+    }
+    get innerHTML() { return this._innerHTML; }
+    set innerHTML(v) { this._innerHTML = String(v == null ? '' : v); this.children = []; this._qcache = new Map(); }
+    get textContent() { return this._textContent; }
+    set textContent(v) { this._textContent = String(v == null ? '' : v); }
+    setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.classList = new ClassList(String(v)); }
+    getAttribute(k) { return this.attrs[k]; }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    dispatch(type, evt = {}) {
+      for (const fn of this.listeners[type] || []) fn({ preventDefault() {}, stopPropagation() {}, target: this, ...evt });
+    }
+    focus() {}
+    appendChild(c) { this.children.push(c); return c; }
+    remove() {}
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    querySelectorAll(sel) {
+      if (/^#[a-zA-Z0-9_-]+ button$/.test(sel)) return doc.querySelectorAll(sel);
+      if (this._qcache.has(sel)) return this._qcache.get(sel);
+      const out = [];
+      if (sel.startsWith('#')) {
+        if (new RegExp(`id="${sel.slice(1)}"`).test(this._innerHTML)) {
+          const e = new El(sel.slice(1)); e._fromHtml = true; out.push(e);
+        }
+      } else if (sel === '[data-open-ws]') {
+        for (let i = 0; i < (this._innerHTML.match(/data-open-ws=/g) || []).length; i++) out.push(new El());
+      }
+      this._qcache.set(sel, out);
+      return out;
+    }
+  }
+  const i18nHtml = html.match(/<div class="hm-days">([\s\S]*?)<\/div>/)?.[1] || '';
+  const i18nEls = [...i18nHtml.matchAll(/<span data-i18n="([^"]+)">([^<]*)<\/span>/g)].map(m => {
+    const e = new El('', 'span'); e.dataset.i18n = m[1]; e.textContent = m[2]; return e;
+  });
+  doc = {
+    readyState: 'loading',
+    documentElement: new El('', 'html'),
+    body: new El('', 'body'),
+    getElementById(id) {
+      if (!byId.has(id)) {
+        const e = new El(id);
+        if (id === 'settingsDrawer' || id === 'insightsDrawer') e.classList.add('drawer-mask');
+        byId.set(id, e);
+      }
+      return byId.get(id);
+    },
+    createElement(tag) { return new El('', tag); },
+    querySelector(sel) {
+      if (sel.startsWith('#')) return this.getElementById(sel.slice(1));
+      if (sel === '.drawer-mask.open') return [...byId.values()].find(e => e.classList.contains('drawer-mask') && e.classList.contains('open')) || null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (/^#[a-zA-Z0-9_-]+ button$/.test(sel)) {
+        const bodyHtml = this.getElementById('settingsDrawerBody').innerHTML;
+        if (this._btnKey !== bodyHtml) {
+          this._btnKey = bodyHtml;
+          this._btnEls = [...bodyHtml.matchAll(/<button[^>]*data-fs="([^"]+)"[^>]*>/g)].map(m => {
+            const e = new El('', 'button'); e.dataset.fs = m[1]; return e;
+          });
+        }
+        return this._btnEls;
+      }
+      if (sel === '[data-i18n]') return i18nEls;
+      return [];
+    },
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    dispatch(type, evt = {}) {
+      for (const fn of this.listeners[type] || []) fn({ preventDefault() {}, stopPropagation() {}, ...evt });
+    }
+  };
+  let lastSaved = '';
+  const sandbox = {
+    window: {}, document: doc, console,
+    setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, Number, String, Array, Object, Set, Map, RegExp, JSON, Boolean, Error
+  };
+  sandbox.window.document = doc;
+  sandbox.window.localStorage = { getItem: () => null, setItem(_k, v) { lastSaved = String(v); } };
+  sandbox.window.matchMedia = () => ({ matches: false });
+  for (const file of ['icons.js', 'state.js', 'charts.js', 'views.js', 'app.js']) {
+    runInNewContext(readFileSync(join(ROOT, 'panel', file), 'utf8'), sandbox, { filename: file });
+  }
+  return { sandbox, doc, html, i18nEls, getSaved: () => lastSaved, S: sandbox.window.OMT_STATE, IC: sandbox.window.OMT_ICONS, CH: sandbox.window.OMT_CHARTS, V: sandbox.window.OMT_VIEWS };
+}
+
+function makeTrendReport(models, metricWeights) {
+  return {
+    hourly: Array.from({ length: 24 }, (_, h) => ({
+      hour: `${String(h).padStart(2, '0')}:00`, hourIndex: h,
+      tokens: 1000, usd: 10, reqs: 10, speeds: [],
+      byModel: Object.fromEntries(models.map(m => [m, {
+        tokens: 100 * (metricWeights?.[m]?.tokens ?? 1),
+        usd: 10 * (metricWeights?.[m]?.usd ?? 1),
+        reqs: 1, speeds: []
+      }])),
+      bySource: { alma: { tokens: 1000, usd: 10, reqs: 10, speeds: [] } }
+    })),
+    daily: Array.from({ length: 7 }, (_, d) => ({
+      day: `2026-12-${String(20 + d).padStart(2, '0')}`,
+      tokens: 1000, usd: 10, reqs: 10, speeds: [],
+      byModel: Object.fromEntries(models.map(m => [m, {
+        tokens: 100 * (metricWeights?.[m]?.tokens ?? 1),
+        usd: 10 * (metricWeights?.[m]?.usd ?? 1),
+        reqs: 1, speeds: []
+      }])),
+      bySource: { alma: { tokens: 1000, usd: 10, reqs: 10, speeds: [] } }
+    }))
+  };
+}
+
+test('panel #1/#2/#3: rankings share trend colours, neutral usage deltas, <1% and cache-read captions', () => {
+  const env = createPanelEnv();
+  const { S, doc, V, CH } = env;
+  const models = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'claude-sonnet-4'];
+  const weights = {
+    'gemini-2.5-pro': { tokens: 1, usd: 5 },
+    'gemini-2.5-flash': { tokens: 2, usd: 4 },
+    'gemini-2.0-flash': { tokens: 3, usd: 3 },
+    'gemini-1.5-pro': { tokens: 4, usd: 2 },
+    'claude-sonnet-4': { tokens: 5, usd: 1 }
+  };
+  const rep = makeTrendReport(models, weights);
+  rep.rankings = { model: models.map((name, i) => ({ name, tokens: (i + 1) * 100, usd: (5 - i) * 10, reqs: 1 })) };
+  S.state.chartMetric = 'tokens';
+  S.state.chartGroup = 'model';
+  S.state.rankMode = 'model';
+
+  const rankColors = () => [...doc.getElementById('rankList').children]
+    .map(row => row.innerHTML.match(/--rc:([^;"']+)/)?.[1]);
+  S.state.liveReport = rep;
+  V.renderOverview({});
+  assert.deepEqual(Object.keys(S.state.trendColorMap.colors).sort(), [...models].sort());
+  assert.deepEqual(rankColors(), models.map(m => S.state.trendColorMap.colors[m]));
+  assert.equal(new Set(models.slice(0, 4).map(m => S.state.trendColorMap.colors[m])).size, 4, '4 gemini-* series must not collapse to one hue');
+
+  // 费用指标颠倒趋势排序后，Top5 仍逐键与排行同色
+  S.state.chartMetric = 'cost';
+  V.renderOverview({});
+  assert.deepEqual(rankColors(), models.map(m => S.state.trendColorMap.colors[m]));
+  assert.notEqual(S.state.trendColorMap.colors['gemini-2.5-pro'], S.state.trendColorMap.colors['claude-sonnet-4']);
+
+  // 会话排行中多条 Alma 会话互不撞色
+  S.state.rankMode = 'session';
+  rep.rankings.session = ['s1', 's2', 's3'].map((id, i) => ({ name: `Alma ${i + 1}`, sessionId: id, source: 'alma', tokens: 100 - i * 10, usd: 1, reqs: 1 }));
+  V.renderOverview({});
+  assert.equal(new Set(rankColors()).size, 3, 'multiple Alma sessions must get distinct colours');
+
+  // #2 涨跌语义
+  assert.equal(S.fmtDeltaBadge(61.2, false, 'neutral'), '<span class="delta-badge neutral">+61.2%</span>');
+  assert.equal(S.fmtDeltaBadge(-32.3, false, 'neutral'), '<span class="delta-badge neutral">-32.3%</span>');
+  assert.equal(S.fmtDeltaBadge(10, false, false), '<span class="delta-badge down">+10.0%</span>');
+  assert.equal(S.fmtDeltaBadge(5, true, true), '<span class="delta-badge up">+5.0pp</span>');
+  S.state.rankMode = 'model';
+  S.state.range = 'today';
+  rep.deltas = { tokensPct: 61.2, usdPct: 10, requestsPct: -32.3, cacheHitRateDiff: 5 };
+  rep.kpis = {
+    totalTokens: 242_130_000, totalIn: 23_560_000, totalOut: 1_210_000,
+    totalCR: 217_360_000, totalCW: 0, requests: 100, avgTokensPerReq: 100,
+    rangeDays: 1, totalUsd: 12, savedUsd: 3, cacheHitRate: 90,
+    sessions: 5, activeDays: 1, modelCount: 3
+  };
+  V.renderOverview({});
+  assert.match(doc.getElementById('kpiTokDelta').innerHTML, /delta-badge neutral/);
+  assert.match(doc.getElementById('kpiReqDelta').innerHTML, /delta-badge neutral/);
+  assert.match(doc.getElementById('kpiCostDelta').innerHTML, /delta-badge down/);
+  assert.match(doc.getElementById('kpiCacheDelta').innerHTML, /delta-badge up/);
+
+  // #3 口径与假零
+  V.renderOverview({});
+  assert.match(doc.getElementById('compLegend').innerHTML, /输出[\s\S]*?<1%/);
+  assert.match(doc.getElementById('compLegend').innerHTML, /缓存写[\s\S]*?0%/);
+  assert.equal((doc.getElementById('compTrack').innerHTML.match(/class="comp-seg"/g) || []).length, 3);
+  assert.match(doc.getElementById('kpiInOut').textContent, /缓读 217\.36M/);
+  assert.match(doc.getElementById('kpiInOut').title, /缓写 0/);
+  assert.equal(doc.getElementById('kpiAvgDayCost').textContent, '');
+  assert.equal(doc.getElementById('kpiAvgDayCost').style.display, 'none');
+  S.state.noCache = true;
+  V.renderOverview({});
+  assert.doesNotMatch(doc.getElementById('kpiInOut').textContent, /缓读/);
+  S.state.noCache = false;
+  S.state.range = '7d';
+  rep.kpis.rangeDays = 7;
+  V.renderOverview({});
+  assert.match(doc.getElementById('kpiAvgDayCost').textContent, /日均/);
+  assert.equal(doc.getElementById('kpiAvgDayCost').style.display, '');
+
+  // #9 静态骨架条
+  S.state.loadState = 'loading';
+  S.state.isSwitching = true;
+  V.renderOverview({});
+  assert.match(doc.getElementById('kpiTokens').innerHTML, /skel-val/);
+  assert.match(doc.getElementById('kpiTokens').innerHTML, /skel-sub/);
+  S.state.loadState = 'ok';
+  S.state.isSwitching = false;
+  S.state.liveReport = null;
+  V.renderOverview({});
+  assert.equal(doc.getElementById('kpiTokens').innerHTML, '—');
+});
+
+test('panel #4/#6: context watermark folding, scale, axis zero-stripping, now-line and i18n', () => {
+  const env = createPanelEnv();
+  const { S, doc, V, CH } = env;
+  const active = Array.from({ length: 5 }, (_, i) => ({
+    session: `s${i}`, label: `Session ${i + 1}`, source: 'alma',
+    contextTokens: 317_000 - i * 20_000, contextWindow: 1_000_000, cwd: ''
+  }));
+  const rep = { contextWatermark: { level: 'normal', warnK: 400, dangerK: 500, top: { contextTokens: 317_000 }, active } };
+  S.state.ctxUserExpanded = null;
+  S.state.ctxShowAll = false;
+  S.state.liveReport = rep;
+  V.renderOverview({});
+  const strip = doc.getElementById('ctxStrip');
+  assert.equal(strip.classList.contains('is-collapsed'), true);
+  assert.match(strip.innerHTML, /aria-expanded="false"/);
+  assert.match(strip.innerHTML, /活跃上下文[\s\S]*最高 317k/);
+  assert.doesNotMatch(strip.innerHTML, /m21\.73 18/, 'normal state must not show alert triangle');
+  assert.match(strip.innerHTML, /ctx-dot/);
+
+  // 点击展开 normal 水位
+  strip.querySelector('#ctxToggle').dispatch('click');
+  assert.equal(S.state.ctxUserExpanded, true);
+  S.state.liveReport = rep;
+  V.renderOverview({});
+  assert.equal(strip.classList.contains('is-collapsed'), false);
+  assert.equal((strip.innerHTML.match(/class="ctx-item"/g) || []).length, 4);
+  assert.match(strip.innerHTML, /id="ctxMoreBtn"[^>]*>\+1 个活跃会话/);
+  assert.match(strip.innerHTML, /class="ctx-scale"/);
+  assert.match(strip.innerHTML, /200k/);
+  assert.match(strip.innerHTML, /上限 1000k/);
+  assert.match(strip.innerHTML, /<span class="ctx-pct">\d+%<\/span>/);
+  // 展开全部 → 5 行 + 收起按钮
+  strip.querySelector('#ctxMoreBtn').dispatch('click');
+  S.state.liveReport = rep;
+  V.renderOverview({});
+  assert.equal((strip.innerHTML.match(/class="ctx-item"/g) || []).length, 5);
+  assert.match(strip.innerHTML, /id="ctxMoreBtn"[^>]*>收起/);
+
+  // warn 自动展开 + 警告三角
+  S.state.ctxUserExpanded = null;
+  rep.contextWatermark.level = 'warn';
+  S.state.liveReport = rep;
+  V.renderOverview({});
+  assert.equal(strip.classList.contains('is-collapsed'), false);
+  assert.match(strip.innerHTML, /m21\.73 18/);
+  S.saveUiState();
+  assert.doesNotMatch(env.getSaved(), /ctxExpanded|ctxUserExpanded/);
+
+  // #6 Y 轴去尾零
+  assert.equal(CH.fmtAxisVal(1e8), '100M');
+  assert.equal(CH.fmtAxisVal(5e7), '50M');
+  assert.equal(CH.fmtAxisVal(1.25e7), '12.5M');
+  assert.equal(CH.fmtAxisVal(5e4), '50k');
+  assert.equal(CH.fmtAxisVal(0), '0');
+
+  const trendRep = makeTrendReport(['claude-sonnet-4']);
+  S.state.range = 'today';
+  CH.renderTrendChart(trendRep, null);
+  assert.match(doc.getElementById('trendSvg').innerHTML, /class="now-line"/);
+  assert.match(doc.getElementById('trendSvg').innerHTML, /class="now-lbl"[^>]*>现在/);
+  S.state.range = 'yesterday';
+  CH.renderTrendChart(trendRep, null);
+  assert.doesNotMatch(doc.getElementById('trendSvg').innerHTML, /class="now-line"/);
+  S.state.range = '7d';
+  CH.renderTrendChart(trendRep, null);
+  assert.doesNotMatch(doc.getElementById('trendSvg').innerHTML, /class="now-line"/);
+
+  // 热力图星期经 applyI18n 切换
+  S.state.lang = 'en';
+  doc.dispatch('DOMContentLoaded');
+  assert.deepEqual(env.i18nEls.map(e => e.textContent).filter(Boolean), ['Mon', 'Wed', 'Fri']);
+  assert.equal(S.t('hmMon'), 'Mon');
+  S.state.lang = 'zh';
+  doc.dispatch('DOMContentLoaded');
+  assert.deepEqual(env.i18nEls.map(e => e.textContent).filter(Boolean), ['一', '三', '五']);
+});
+
+test('panel #5/#7/#8/#10: dashed cleanup, chevron, Esc layering and settings font scale', () => {
+  const env = createPanelEnv();
+  const { S, doc, html, V } = env;
+  const css = readFileSync(join(ROOT, 'panel/styles.css'), 'utf8');
+  const views = readFileSync(join(ROOT, 'panel/views.js'), 'utf8');
+  const app = readFileSync(join(ROOT, 'panel/app.js'), 'utf8');
+
+  // #5 全部 7 处内联/CSS 虚线及 10px 小字清理
+  assert.equal((css.match(/1px dashed/g) || []).length, 0);
+  assert.equal((app.match(/1px dashed/g) || []).length, 0);
+  assert.equal((views.match(/font-size:10px/g) || []).length, 0);
+  assert.match(css, /\.rank-sub\s*\{[^}]*font-size:\s*10\.5px/);
+  assert.match(css, /\.herdr-turn-line\s*\{[^}]*font-size:\s*11px/);
+  assert.doesNotMatch(css, /omt-shimmer/);
+
+  // #7 herdr 卡片 chevron DOM 契约
+  assert.match(views, /class="herdr-turn-hd is-clickable"[^>]*aria-expanded="\$\{open/);
+  assert.match(views, /class="herdr-turn-hd-main"/);
+  assert.match(views, /\$\{IC\.UI_SVG\.chevron\}/);
+
+  // #10b 字号控件迁进设置 1. 外观与语言；#10c 宽屏双列容器
+  const monitor = html.slice(html.indexOf('<section class="view-pane" id="view-monitor"'), html.indexOf('<footer class="panel-foot">'));
+  assert.doesNotMatch(monitor, /id="fontScaleTabs"/);
+  assert.equal((monitor.match(/id="monSubTabs"[\s\S]*?<\/div>/)?.[0].match(/<button/g) || []).length, 2);
+  const splitStart = html.indexOf('<div class="ov-split">');
+  const split = html.slice(splitStart, html.indexOf('<!-- 26-Week Activity Heatmap -->'));
+  assert.match(split, /id="trendSvg"/);
+  assert.match(split, /id="rankList"/);
+  assert.match(css, /@container panel \(min-width: 720px\)[\s\S]*?\.ov-split/);
+
+  V.renderSettingsDrawer({ onThemeOrLangChange: () => {} });
+  const body = doc.getElementById('settingsDrawerBody');
+  const appearance = body.innerHTML.slice(body.innerHTML.indexOf('1. 外观与语言'), body.innerHTML.indexOf('2. 刷新与显示'));
+  assert.match(appearance, /id="setFontScaleTabs"/);
+  const fsButtons = doc.querySelectorAll('#setFontScaleTabs button');
+  assert.equal(fsButtons.length, 3);
+  let cbFired = false;
+  V.renderSettingsDrawer({ onThemeOrLangChange: () => { cbFired = true; } });
+  fsButtons[2].dispatch('click');
+  assert.equal(S.state.fontScale, 1.1);
+  assert.equal(cbFired, true);
+  doc.dispatch('DOMContentLoaded');
+  assert.equal(doc.documentElement.style.props['--omt-fs-scale'], '1.1');
+
+  // #8 全局 Esc：最顶层优先、每次只关一层
+  doc.getElementById('settingsDrawer').classList.add('open');
+  S.state.openDrawer = 'settings';
+  doc.getElementById('dialogOverlay').classList.add('open');
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(doc.getElementById('dialogOverlay').classList.contains('open'), false);
+  assert.equal(doc.getElementById('settingsDrawer').classList.contains('open'), true);
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(doc.getElementById('settingsDrawer').classList.contains('open'), false);
+  assert.equal(S.state.openDrawer, null);
+  doc.getElementById('filterPopover').classList.add('open');
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(doc.getElementById('filterPopover').classList.contains('open'), false);
+});
+
+// 节能模式测试用的 Alma 本地 API 假实现：维护 bots / settings 内存态并记录调用
+function createGreenApiMock({ bots = [], settings = {} } = {}) {
+  const state = {
+    bots: bots.map(b => ({ ...b })),
+    settings: JSON.parse(JSON.stringify(settings))
+  };
+  const calls = [];
+  const apiFetch = async (path, init = {}) => {
+    const method = String(init.method || 'GET').toUpperCase();
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ method, path, body });
+    if (path === '/api/settings' && method === 'GET') return JSON.parse(JSON.stringify(state.settings));
+    if (path === '/api/settings' && method === 'PUT') {
+      state.settings = {
+        ...state.settings,
+        ...body,
+        chat: { ...(state.settings.chat || {}), ...(body?.chat || {}) }
+      };
+      return { ok: true };
+    }
+    if (path === '/api/bots' && method === 'GET') return { bots: state.bots.map(b => ({ ...b })) };
+    const m = /^\/api\/bots\/([^/]+)$/.exec(path);
+    if (m && method === 'PUT') {
+      const slug = decodeURIComponent(m[1]);
+      const bot = state.bots.find(b => b.slug === slug);
+      if (bot) {
+        bot.model = body.model;
+        bot.reasoningEffort = body.reasoningEffort;
+      }
+      return { ok: true };
+    }
+    return null;
+  };
+  return { apiFetch, state, calls };
+}
+
+test('green-mode: computeGreenState classifies on/off/partial by switchableBots and does not misreport fixed bots', () => {
+  const toolModel = { model: 'p/tool', thinking: 'high' };
+  const alma = { slug: 'alma', name: 'Alma', model: 'p/cheap', reasoningEffort: 'low' };
+  const dev = { slug: 'dev', name: 'Dev', model: 'p/pro', reasoningEffort: 'high' };
+  const greenBots = {
+    alma: { model: 'p/cheap', reasoningEffort: 'low' },
+    dev: { model: 'p/cheap', reasoningEffort: 'low' }
+  };
+
+  // on：所有 bot 都命中 greenTarget（model + effort 均一致）
+  const on = computeGreenState({
+    bots: [{ ...alma, slug: 'alma' }, { ...alma, slug: 'dev' }],
+    toolModel,
+    config: { green: { bots: greenBots }, restore: { bots: {} } }
+  });
+  assert.equal(on.mode, 'on');
+  assert.equal(on.matched, 2);
+  assert.equal(on.total, 2);
+  assert.equal(on.switchableMatched, 2);
+  assert.equal(on.switchableTotal, 2);
+
+  // partial：alma 命中、dev 未命中且可切换
+  const partial = computeGreenState({
+    bots: [alma, dev],
+    toolModel,
+    config: { green: { bots: greenBots }, restore: { bots: {} } }
+  });
+  assert.equal(partial.mode, 'partial');
+  assert.equal(partial.matched, 1);
+  assert.equal(partial.switchableMatched, 1);
+  assert.equal(partial.switchableTotal, 2);
+
+  // effort 不一致不算命中（model 相同但强度不同）
+  const effortMismatch = computeGreenState({
+    bots: [alma, { ...dev, slug: 'dev', model: 'p/cheap', reasoningEffort: 'medium' }],
+    toolModel,
+    config: { green: { bots: greenBots }, restore: { bots: {} } }
+  });
+  assert.equal(effortMismatch.mode, 'partial');
+  assert.equal(effortMismatch.matched, 1);
+  assert.equal(effortMismatch.botRows.find(r => r.slug === 'dev').matched, false);
+
+  // off：无 bot 命中 greenTarget，且无 restore 时按全部 bot 计算
+  const off = computeGreenState({
+    bots: [dev, { ...dev, slug: 'dev2' }],
+    toolModel,
+    config: { green: { bots: greenBots }, restore: { bots: {} } }
+  });
+  assert.equal(off.mode, 'off');
+  assert.equal(off.matched, 0);
+  assert.equal(off.switchableMatched, 0);
+  assert.equal(off.switchableTotal, 2);
+
+  // switchableBots 口径：alma 的 green 与 restore 相同（不可切换）且恰好命中 green，
+  // dev 可切换但处于 restore 状态 → 只按可切换的 dev 判定，应为 off 而非 partial
+  const fixedGreen = computeGreenState({
+    bots: [alma, dev],
+    toolModel,
+    config: {
+      green: { bots: greenBots },
+      restore: {
+        bots: {
+          alma: { model: 'p/cheap', reasoningEffort: 'low' },
+          dev: { model: 'p/pro', reasoningEffort: 'high' }
+        }
+      }
+    }
+  });
+  assert.equal(fixedGreen.mode, 'off', 'fixed bot matching green must not trigger partial');
+  assert.equal(fixedGreen.matched, 1);
+  assert.equal(fixedGreen.switchableMatched, 0);
+  assert.equal(fixedGreen.switchableTotal, 1);
+  assert.equal(fixedGreen.botRows.find(r => r.slug === 'alma').switchable, false);
+  assert.equal(fixedGreen.botRows.find(r => r.slug === 'dev').switchable, true);
+});
+
+test('green-mode: toggle on snapshots restore without overwriting existing restore entries', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-my-alma-green-'));
+  const configPath = join(dir, 'config.json');
+  const initialConfig = {
+    version: 1,
+    green: {
+      bots: {
+        alma: { model: 'p/cheap', reasoningEffort: 'low' },
+        dev: { model: 'p/cheap', reasoningEffort: 'low' }
+      },
+      defaultModel: 'p/cheap',
+      fallbackModels: null
+    },
+    restore: {
+      bots: { alma: { model: 'p/original-alma', reasoningEffort: 'high' } },
+      defaultModel: 'p/original-default'
+    }
+  };
+  writeFileSync(configPath, `${JSON.stringify(initialConfig, null, 2)}\n`, 'utf8');
+  try {
+    const { apiFetch, state, calls } = createGreenApiMock({
+      bots: [
+        { slug: 'alma', name: 'Alma', model: 'p/pro', reasoningEffort: 'high' },
+        { slug: 'dev', name: 'Dev', model: 'p/pro', reasoningEffort: 'high' }
+      ],
+      settings: { toolModel: { model: 'p/tool', thinking: 'high' }, chat: { defaultModel: 'p/chat-current' } }
+    });
+    const deps = { configPath, apiFetch, skipCatalog: true, catalog: [] };
+
+    const res = await toggleGreenMode({ enabled: true }, deps);
+    assert.equal(res.ok, true);
+    assert.equal(res.mode, 'on');
+
+    const saved = JSON.parse(readFileSync(configPath, 'utf8'));
+    assert.deepEqual(saved.restore.bots.alma, { model: 'p/original-alma', reasoningEffort: 'high' },
+      'existing restore entry must not be overwritten by actual bot state');
+    assert.deepEqual(saved.restore.bots.dev, { model: 'p/pro', reasoningEffort: 'high' },
+      'missing restore entry must snapshot the actual bot state');
+    assert.equal(saved.restore.defaultModel, 'p/original-default',
+      'existing restore defaultModel must not be overwritten by chat.defaultModel');
+
+    const botPuts = calls.filter(c => c.method === 'PUT' && c.path.startsWith('/api/bots/'));
+    assert.deepEqual(botPuts.map(c => [c.path, c.body]), [
+      ['/api/bots/alma', { model: 'p/cheap', reasoningEffort: 'low' }],
+      ['/api/bots/dev', { model: 'p/cheap', reasoningEffort: 'low' }]
+    ]);
+    const settingsPuts = calls.filter(c => c.method === 'PUT' && c.path === '/api/settings');
+    assert.equal(settingsPuts.length, 1);
+    assert.equal(settingsPuts[0].body.chat.defaultModel, 'p/cheap');
+    assert.equal('fallbackModels' in settingsPuts[0].body.chat, false);
+    assert.equal(state.settings.chat.defaultModel, 'p/cheap');
+
+    // 再次切回常规模式：alma 恢复原有 restore，dev 恢复快照，defaultModel 回到 restore.defaultModel
+    const offRes = await toggleGreenMode({ enabled: false }, deps);
+    assert.equal(offRes.ok, true);
+    assert.equal(offRes.mode, 'off');
+    assert.equal(state.bots.find(b => b.slug === 'alma').model, 'p/original-alma');
+    assert.equal(state.bots.find(b => b.slug === 'alma').reasoningEffort, 'high');
+    assert.equal(state.bots.find(b => b.slug === 'dev').model, 'p/pro');
+    assert.equal(state.bots.find(b => b.slug === 'dev').reasoningEffort, 'high');
+    assert.equal(state.settings.chat.defaultModel, 'p/original-default');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('green-mode: corrupted config JSON is rejected without overwriting the file or calling Alma API', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-my-alma-green-bad-'));
+  const configPath = join(dir, 'config.json');
+  const broken = '{ "version": 1, "green": { "bots": ';
+  writeFileSync(configPath, broken, 'utf8');
+  try {
+    const { apiFetch, calls } = createGreenApiMock({
+      bots: [{ slug: 'alma', name: 'Alma', model: 'p/pro', reasoningEffort: 'high' }],
+      settings: { toolModel: { model: 'p/tool', thinking: 'high' }, chat: { defaultModel: 'p/chat-current' } }
+    });
+    const deps = { configPath, apiFetch, skipCatalog: true, catalog: [] };
+
+    const read = readGreenConfig(configPath);
+    assert.equal(read.exists, true);
+    assert.equal(read.config, null);
+    assert.ok(read.error, 'corrupted JSON must surface a parse error');
+
+    const toggled = await toggleGreenMode({ enabled: true }, deps);
+    assert.equal(toggled.ok, false);
+    assert.equal(toggled.error, 'config_corrupted');
+    assert.equal(readFileSync(configPath, 'utf8'), broken, 'toggle must not overwrite corrupted config');
+
+    const saved = await saveGreenConfig({
+      bots: { alma: { model: 'p/cheap', reasoningEffort: 'low' } },
+      applyIfActive: true
+    }, deps);
+    assert.equal(saved.ok, false);
+    assert.equal(saved.error, 'config_corrupted');
+    assert.equal(readFileSync(configPath, 'utf8'), broken, 'saveConfig must not overwrite corrupted config');
+    assert.equal(calls.length, 0, 'no Alma API call may happen when config is corrupted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('usage.workspace.open: Alma thread deep link spawns open on macOS and surfaces real spawn errors', async () => {
+  const makeFakeChild = (onStart) => {
+    const child = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.unref = () => { child.unreffed = true; };
+    queueMicrotask(() => onStart(child));
+    return child;
+  };
+  let openExternalCalls = 0;
+  const context = {
+    ui: { openExternal: async () => { openExternalCalls++; return true; } },
+    chat: { getThread: async (id) => ({ id }) },
+    logger: { warn: () => {} },
+  };
+
+  // 1) macOS Alma 行：优先 alma://thread/<id>，走 detached 子进程 open，不走 headless 空壳 openExternal
+  const calls = [];
+  const spawnOk = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return makeFakeChild((child) => child.emit('close', 0, null));
+  };
+  const okHandler = createWorkspaceOpenHandler({
+    context,
+    platform: 'darwin',
+    spawn: spawnOk,
+    existsSync: () => true,
+  });
+  const okRes = await okHandler({ source: 'alma', session: 'th-1', cwd: '/tmp', project: 'demo' });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.openedThread, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, 'open');
+  assert.deepEqual(calls[0].args, ['alma://thread/th-1']);
+  assert.equal(calls[0].opts.detached, true);
+  assert.equal(calls[0].opts.stdio[0], 'ignore');
+  assert.equal(openExternalCalls, 0, 'openExternal must not be the only path on macOS');
+
+  // 2) 深链失败（spawn error + errno）→ 回退 open <cwd> 打开访达目录
+  const fallbackCalls = [];
+  const spawnDeepFail = (cmd, args) => {
+    fallbackCalls.push(args[0]);
+    return makeFakeChild((child) => {
+      if (String(args[0]).startsWith('alma://')) {
+        const err = new Error('spawn open ENOENT');
+        err.code = 'ENOENT';
+        err.errno = -2;
+        child.emit('error', err);
+      } else {
+        child.emit('close', 0, null);
+      }
+    });
+  };
+  const fallbackHandler = createWorkspaceOpenHandler({
+    context,
+    platform: 'darwin',
+    spawn: spawnDeepFail,
+    existsSync: () => true,
+  });
+  const fallbackRes = await fallbackHandler({ source: 'alma', session: 'th-2', cwd: '/tmp', project: 'demo' });
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.openedExternal, true);
+  assert.deepEqual(fallbackCalls, ['alma://thread/th-2', '/tmp']);
+
+  // 3) 深链与目录都失败：返回真实 stderr/errno，不静默吞成 copiedOnly
+  const failCalls = [];
+  const spawnAllFail = (cmd, args) => {
+    failCalls.push(args[0]);
+    return makeFakeChild((child) => {
+      if (String(args[0]).startsWith('alma://')) {
+        child.stderr.emit('data', 'LSOpenURLsWithRole() failed');
+        child.emit('close', 1, null);
+      } else {
+        const err = new Error('spawn open EACCES');
+        err.code = 'EACCES';
+        err.errno = -13;
+        child.emit('error', err);
+      }
+    });
+  };
+  const failHandler = createWorkspaceOpenHandler({
+    context,
+    platform: 'darwin',
+    spawn: spawnAllFail,
+    existsSync: () => true,
+  });
+  const failRes = await failHandler({ source: 'alma', session: 'th-3', cwd: '/tmp', project: 'demo' });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.copiedOnly, undefined, 'must not silently degrade to copiedOnly');
+  assert.match(failRes.reason, /LSOpenURLsWithRole/);
+  assert.match(failRes.reason, /EACCES/);
+  assert.deepEqual(failCalls, ['alma://thread/th-3', '/tmp']);
+
+  // 4) 非 macOS：回退宿主 openExternal；宿主缺失时给出 unsupported 原因
+  const hostCalls = [];
+  const hostHandler = createWorkspaceOpenHandler({
+    context: {
+      ui: { openExternal: async (uri) => { hostCalls.push(uri); return true; } },
+      chat: { getThread: async (id) => ({ id }) },
+    },
+    platform: 'linux',
+    existsSync: () => true,
+  });
+  const hostRes = await hostHandler({ source: 'alma', session: 'th-4', cwd: '/tmp' });
+  assert.equal(hostRes.ok, true);
+  assert.deepEqual(hostCalls, ['alma://thread/th-4']);
+
+  const noHostHandler = createWorkspaceOpenHandler({
+    context: { chat: { getThread: async (id) => ({ id }) } },
+    platform: 'linux',
+    existsSync: () => false,
+  });
+  const noHostRes = await noHostHandler({ source: 'alma', session: 'th-5' });
+  assert.equal(noHostRes.ok, false);
+  assert.match(noHostRes.reason, /unsupported/);
+
+  // 5) getThread 抛异常：查询失败不阻断深链尝试，仍应唤起 open alma://thread/<id>
+  const throwCalls = [];
+  const spawnThrowOk = (cmd, args) => {
+    throwCalls.push(args[0]);
+    return makeFakeChild((child) => child.emit('close', 0, null));
+  };
+  const throwHandler = createWorkspaceOpenHandler({
+    context: {
+      ui: { openExternal: async () => true },
+      chat: { getThread: async () => { throw new Error('db locked'); } },
+      logger: { warn: () => {} },
+    },
+    platform: 'darwin',
+    spawn: spawnThrowOk,
+    existsSync: () => true,
+  });
+  const throwRes = await throwHandler({ source: 'alma', session: 'th-6', cwd: '/tmp', project: 'demo' });
+  assert.equal(throwRes.ok, true, 'getThread 抛异常不应阻断深链尝试');
+  assert.equal(throwRes.openedThread, true);
+  assert.deepEqual(throwCalls, ['alma://thread/th-6']);
+});
+
+test('features tab: 模式→功能 rename keeps data-tab/ids and i18n keys in zh/en', () => {
+  const html = readFileSync(join(ROOT, 'panel/index.html'), 'utf8');
+  const stateJs = readFileSync(join(ROOT, 'panel/state.js'), 'utf8');
+  assert.match(html, /<button[^>]*data-tab="modes"[^>]*data-i18n="tabModes"[^>]*>功能<\/button>/);
+  assert.match(html, /<section[^>]*id="view-modes"[^>]*aria-label="功能"/);
+  assert.equal((html.match(/data-tab="modes"/g) || []).length, 1, 'data-tab="modes" contract unchanged');
+  assert.match(stateJs, /tabModes:\s*'功能'/);
+  assert.match(stateJs, /tabModes:\s*'Functions'/);
+  const env = createPanelEnv();
+  const { S } = env;
+  assert.equal(S.t('tabModes'), '功能');
+  S.state.lang = 'en';
+  assert.equal(S.t('tabModes'), 'Functions');
+  // 新增的 watchdog / 正常态模型 i18n 键中英文齐全
+  const keys = [
+    'wdTitle', 'wdStateOn', 'wdStatePaused', 'wdStateDisabled', 'wdStateMissing', 'wdStateError',
+    'wdRunNow', 'wdMetaLastRun', 'wdMetaDuration', 'wdMetaExit', 'wdMetaCycles',
+    'wdLogTitle', 'wdLogOpen', 'wdLogEmpty', 'wdMissingHint',
+    'wdLaunchAgentBadge', 'wdLaunchAgentHint',
+    'greenEnergyModel', 'greenRestoreModel', 'greenSyncFromAlma', 'greenRestoreHintOn', 'greenRestoreHintOff'
+  ];
+  for (const lang of ['zh', 'en']) {
+    S.state.lang = lang;
+    for (const key of keys) assert.notEqual(S.t(key), key, `${lang} missing i18n key ${key}`);
+  }
+  S.state.lang = 'zh';
+  assert.equal(S.t('wdTitle'), '定时巡检');
+  assert.equal(S.t('wdStateMissing'), '未安装');
+  S.state.lang = 'en';
+  assert.equal(S.t('wdStateMissing'), 'Not installed');
+});
+
+test('panel: watchdog card renders missing/on/paused/disabled/error states with log lines', () => {
+  const env = createPanelEnv();
+  const { S, doc, V } = env;
+  env.sandbox.window.OhMyAlma = { isAlma: true, request: async () => null };
+  S.state.green = {
+    loading: false, busy: false, error: '',
+    data: { mode: 'off', botRows: [], configError: null, switchableMatched: 0, switchableTotal: 0 }
+  };
+  const render = wd => {
+    S.state.watchdog = { loading: false, busy: false, acting: false, error: '', data: wd };
+    V.renderModesView({});
+    return doc.getElementById('view-modes').innerHTML;
+  };
+
+  // missing：未安装 → is-missing 徽标 + 未安装文案 + 开关/立即巡检禁用 + 空日志
+  let out = render({ installed: false, enabled: false, state: 'missing', logLines: [] });
+  assert.match(out, /class="card wd-card" id="wdCard"/);
+  assert.match(out, /class="wd-badge is-missing"/);
+  assert.match(out, /<span class="wd-dot is-off"><\/span>未安装/);
+  assert.match(out, /未检测到 room-watchdog 插件/);
+  assert.match(out, /id="wdToggle"[^>]*disabled/);
+  assert.match(out, /aria-checked="false"/);
+  assert.match(out, /id="wdRunNow"[^>]*disabled/);
+  assert.match(out, /class="btn btn-sm wd-act-btn is-icon" id="wdConfigBtn"[^>]*aria-label="巡检设置"/);
+  assert.match(out, /id="wdConfigBtn"[^>]*>[\s\S]*?<svg/);
+  assert.ok(out.indexOf('id="wdConfigBtn"') < out.indexOf('id="wdRunNow"') && out.indexOf('id="wdRunNow"') < out.indexOf('id="wdToggle"'), 'action order: settings → run now → switch');
+  assert.match(out, /class="wd-log-empty">暂无日志/);
+  assert.match(out, /id="wdOpenLog"/);
+
+  // enabled（正常启用）→ is-on 徽标、运行中、开关打开、元信息与日志行
+  out = render({
+    installed: true, enabled: true, paused: false, running: false, state: 'on',
+    cycles: 42, lastRunAt: new Date(2026, 11, 30, 9, 11, 58).toISOString(),
+    lastDurationMs: 1234, lastExitCode: 0, lastError: null,
+    logLines: [
+      { time: '09:11:58', text: 'quiet but within window: 43s < 720s', level: '' },
+      { time: '09:12:00', text: 'timeout alert: 3 timeouts in 30m', level: 'warn' }
+    ]
+  });
+  assert.match(out, /class="wd-badge is-on"/);
+  assert.match(out, /<span class="wd-dot is-on"><\/span>运行中/);
+  assert.match(out, /class="wd-switch is-on" id="wdToggle"/);
+  assert.match(out, /aria-checked="true"/);
+  assert.match(out, /12-30 09:11:58/);
+  assert.match(out, /1\.2s/);
+  assert.match(out, /class="wd-meta-v">0<\/span>/);
+  assert.match(out, /class="wd-meta-v">42<\/span>/);
+  assert.match(out, /wd-log-line"><span class="wd-log-time">09:11:58<\/span>quiet but within window/);
+  assert.match(out, /wd-log-line is-warn"><span class="wd-log-time">09:12:00<\/span>timeout alert/);
+  assert.doesNotMatch(out, /id="wdToggle"[^>]*disabled/);
+
+  // paused → is-paused 徽标 + 已暂停
+  out = render({ installed: true, enabled: true, paused: true, running: false, state: 'paused', cycles: 5, lastExitCode: 0, logLines: [] });
+  assert.match(out, /class="wd-badge is-paused"/);
+  assert.match(out, /<span class="wd-dot is-paused"><\/span>已暂停/);
+  assert.match(out, /aria-checked="true"/);
+
+  // disabled → is-disabled 徽标 + 已停用 + 开关关闭（可重新开启）
+  out = render({ installed: true, enabled: false, paused: false, state: 'disabled', logLines: [] });
+  assert.match(out, /class="wd-badge is-disabled"/);
+  assert.match(out, /<span class="wd-dot is-disabled"><\/span>已停用/);
+  assert.match(out, /aria-checked="false"/);
+  assert.match(out, /room-watchdog 插件已停用/);
+  assert.match(out, /id="wdRunNow"[^>]*disabled/);
+
+  // error → is-error 徽标 + 异常 + 错误行
+  out = render({ installed: true, enabled: true, paused: false, state: 'error', lastError: 'boom: script crashed', lastExitCode: 1, logLines: [] });
+  assert.match(out, /class="wd-badge is-error"/);
+  assert.match(out, /<span class="wd-dot is-error"><\/span>异常/);
+  assert.match(out, /wd-log-line is-err">最近错误：boom: script crashed/);
+
+  // 旧 LaunchAgent plist 仍在 → warn 徽标 + 提示行；未命中时不显示
+  out = render({ installed: true, enabled: true, paused: false, state: 'on', launchAgentActive: true, logLines: [] });
+  assert.match(out, /class="wd-badge is-warn"><span class="wd-dot is-warn"><\/span>旧 LaunchAgent 仍在/);
+  assert.match(out, /wd-log-line is-warn">检测到旧 LaunchAgent 配置文件仍在/);
+  out = render({ installed: true, enabled: true, paused: false, state: 'on', launchAgentActive: false, logLines: [] });
+  assert.doesNotMatch(out, /wd-badge is-warn/);
+  assert.doesNotMatch(out, /检测到旧 LaunchAgent/);
+
+  // 执行中（立即巡检 busy）→ is-busy 禁用
+  S.state.watchdog = { loading: false, busy: false, acting: true, error: '', data: { installed: true, enabled: true, paused: false, state: 'on', logLines: [] } };
+  V.renderModesView({});
+  out = doc.getElementById('view-modes').innerHTML;
+  assert.match(out, /wd-act-btn is-busy" id="wdRunNow" disabled/);
+  assert.match(out, /巡检中…/);
+
+  // 点击开关 / 立即巡检 / 打开日志触发回调（on 态点开关 → 请求关闭）
+  const fired = [];
+  S.state.watchdog = { loading: false, busy: false, acting: false, error: '', data: { installed: true, enabled: true, paused: false, state: 'on', logLines: [] } };
+  V.renderModesView({
+    onToggleWatchdog: v => fired.push(['toggle', v]),
+    onRunWatchdog: () => fired.push(['run']),
+    onOpenWatchdogLog: () => fired.push(['log']),
+    onOpenWatchdogConfig: () => fired.push(['config'])
+  });
+  const viewEl = doc.getElementById('view-modes');
+  viewEl.querySelector('#wdConfigBtn').dispatch('click');
+  viewEl.querySelector('#wdToggle').dispatch('click');
+  viewEl.querySelector('#wdRunNow').dispatch('click');
+  viewEl.querySelector('#wdOpenLog').dispatch('click');
+  assert.deepEqual(fired, [['config'], ['toggle', false], ['run'], ['log']]);
+});
+
+test('panel: switching to the Functions tab loads watchdog status and stops polling on leave', async () => {
+  const env = createPanelEnv();
+  const { S } = env;
+  const reqs = [];
+  const cleared = [];
+  const realClear = env.sandbox.clearInterval;
+  env.sandbox.clearInterval = (t) => { cleared.push(t); return realClear(t); };
+  const statusData = { mode: 'off', botRows: [], configError: null, switchableMatched: 0, switchableTotal: 0 };
+  env.sandbox.window.OhMyAlma = {
+    isAlma: true,
+    request: async (name) => {
+      reqs.push(name);
+      if (name === 'green.status') return statusData;
+      if (name === 'watchdog.status') return { ok: true, installed: true, enabled: true, state: 'on', logLines: [] };
+      return null;
+    }
+  };
+  env.sandbox.window.OMT_APP.switchTab('modes');
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(reqs.includes('green.status'), 'entering Functions tab loads green status');
+  assert.ok(reqs.includes('watchdog.status'), 'entering Functions tab loads watchdog status');
+  assert.equal(S.state.tab, 'modes');
+  const beforeClear = cleared.length;
+  env.sandbox.window.OMT_APP.switchTab('overview');
+  assert.equal(S.state.tab, 'overview');
+  assert.ok(cleared.length > beforeClear, 'leaving Functions tab must clear the watchdog polling timer');
+  env.sandbox.window.OMT_APP.stopWatchdogPolling();
+});
+
+test('watchdog service: maps plugin/snapshot state, parses log and degrades without execute-command', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-wd-'));
+  try {
+    const cfgDir = join(home, '.config', 'alma');
+    mkdirSync(join(cfgDir, 'logs'), { recursive: true });
+    writeFileSync(join(cfgDir, 'logs', 'room-watchdog-plugin.log'), [
+      '2026-12-30 09:10:00 cycle start',
+      '2026-12-30 09:11:58 timeout alert: 3 timeouts in 30m',
+      '2026-12-30 09:12:00 api error: boom',
+    ].join('\n') + '\n', 'utf8');
+    const depsBase = { home, platform: 'linux', readFile: p => readFileSync(p, 'utf8'), exists: p => existsSync(p) };
+
+    // missing：/api/plugins 无 room-watchdog，execute-command 404 → 降级读日志/快照，不抛错
+    const missingApi = async (path) => {
+      if (path === '/api/plugins') return [{ id: 'oh-my-alma', enabled: true, status: 'enabled' }];
+      throw new Error('HTTP 404: {"error":"Command not found: room-watchdog.status"}');
+    };
+    const svcMissing = createWatchdogService({ ...depsBase, apiFetch: missingApi });
+    let st = await svcMissing.status();
+    assert.equal(st.ok, true);
+    assert.equal(st.state, 'missing');
+    assert.equal(st.installed, false);
+    assert.equal(st.commandAvailable, false);
+    assert.equal(st.degraded, true);
+    assert.match(st.commandError, /Command not found/);
+    assert.equal(st.logLines.length, 3);
+    assert.deepEqual(st.logLines[1], { time: '09:11:58', text: 'timeout alert: 3 timeouts in 30m', level: 'warn' });
+    assert.equal(st.logLines[2].level, 'err');
+    const togFail = await svcMissing.toggle(true);
+    assert.equal(togFail.ok, false);
+    assert.match(togFail.error, /404/);
+
+    // disabled：插件在列表中但 enabled=false
+    const disabledApi = async (path) => {
+      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: false, status: 'disabled' }];
+      throw new Error('HTTP 404');
+    };
+    st = await createWatchdogService({ ...depsBase, apiFetch: disabledApi }).status();
+    assert.equal(st.state, 'disabled');
+    assert.equal(st.installed, true);
+    assert.equal(st.enabled, false);
+
+    const makeApi = (payload, log = []) => async (path, init = {}) => {
+      log.push([path, String(init.method || 'GET').toUpperCase()]);
+      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: true, status: 'enabled' }];
+      if (path === '/api/plugins/execute-command') {
+        const body = JSON.parse(init.body || '{}');
+        if (body.commandId === 'room-watchdog.status') return { ok: true, result: payload };
+        if (body.commandId === 'room-watchdog.run-now') return { ok: true };
+      }
+      if (/^\/api\/plugins\/room-watchdog\/(enable|disable)$/.test(path)) return { ok: true };
+      return null;
+    };
+
+    // paused
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ pluginId: 'room-watchdog', enabled: true, paused: true, running: false, cycles: 7, lastRunAt: '2026-12-30T09:11:58.000Z', lastExitCode: 0, lastDurationMs: 950, lastError: null, scriptPath: '/tmp/room-watchdog.py', python: 'python3' }) }).status();
+    assert.equal(st.state, 'paused');
+    assert.equal(st.commandAvailable, true);
+    assert.equal(st.degraded, false);
+    assert.equal(st.cycles, 7);
+    assert.equal(st.lastDurationMs, 950);
+    assert.equal(st.scriptPath, '/tmp/room-watchdog.py');
+    assert.equal(st.python, 'python3');
+
+    // on
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, running: false, cycles: 8, lastExitCode: 0 }) }).status();
+    assert.equal(st.state, 'on');
+
+    // running
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, running: true }) }).status();
+    assert.equal(st.state, 'running');
+
+    // error：lastExitCode 非 0 / lastError
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, lastExitCode: 1, lastError: 'boom' }) }).status();
+    assert.equal(st.state, 'error');
+    assert.equal(st.lastError, 'boom');
+    assert.equal(classifyWatchdogState({ installed: true, enabled: true, lastExitCode: 2 }), 'error');
+
+    // launchAgentActive：插件上报优先；未上报时桥接兜底探测 plist 是否存在
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, launchAgentActive: true }) }).status();
+    assert.equal(st.launchAgentActive, true);
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false }) }).status();
+    assert.equal(st.launchAgentActive, false);
+    mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true });
+    writeFileSync(join(home, 'Library', 'LaunchAgents', 'com.alma.room-watchdog.plist'), '<plist/>', 'utf8');
+    st = await createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false }) }).status();
+    assert.equal(st.launchAgentActive, true);
+
+    // toggle / runNow 走插件命令
+    const calls = [];
+    const svc = createWatchdogService({ ...depsBase, apiFetch: makeApi({ enabled: true, paused: false, running: false }, calls) });
+    const off = await svc.toggle(false);
+    assert.equal(off.ok, true);
+    assert.equal(off.enabled, false);
+    assert.ok(calls.some(([p, m]) => p === '/api/plugins/room-watchdog/disable' && m === 'POST'));
+    const run = await svc.runNow();
+    assert.equal(run.ok, true);
+    assert.ok(calls.some(([p, m]) => p === '/api/plugins/execute-command' && m === 'POST'));
+
+    // 日志解析：无时间前缀的行也保留
+    const parsed = parseWatchdogLog('plain line\nerror: failed to run\n', 10);
+    assert.deepEqual(parsed[0], { time: '', text: 'plain line', level: '' });
+    assert.equal(parsed[1].level, 'err');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('green-mode: saveGreenRestore writes restore snapshot and only PUTs /api/bots when mode is off', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oh-my-alma-green-restore-'));
+  const configPath = join(dir, 'config.json');
+  const baseConfig = () => ({
+    version: 1,
+    green: {
+      bots: {
+        alma: { model: 'p/cheap', reasoningEffort: 'low' },
+        dev: { model: 'p/cheap', reasoningEffort: 'low' }
+      },
+      defaultModel: null,
+      fallbackModels: null
+    },
+    restore: {
+      bots: {
+        alma: { model: 'p/pro', reasoningEffort: 'high' },
+        dev: { model: 'p/pro', reasoningEffort: 'high' }
+      }
+    }
+  });
+  const settings = { toolModel: { model: 'p/tool', thinking: 'high' }, chat: { defaultModel: 'p/chat' } };
+  try {
+    // off 态：actual == restore（p/pro），无 bot 命中 green → mode off → 保存正常态模型同时 PUT /api/bots/dev
+    writeFileSync(configPath, `${JSON.stringify(baseConfig(), null, 2)}\n`, 'utf8');
+    {
+      const { apiFetch, state, calls } = createGreenApiMock({
+        bots: [
+          { slug: 'alma', name: 'Alma', model: 'p/pro', reasoningEffort: 'high' },
+          { slug: 'dev', name: 'Dev', model: 'p/pro', reasoningEffort: 'high' }
+        ],
+        settings
+      });
+      const res = await saveGreenRestore(
+        { bots: { dev: { model: 'p/pro', reasoningEffort: 'low' } } },
+        { configPath, apiFetch, skipCatalog: true, catalog: [] }
+      );
+      assert.equal(res.ok, true);
+      assert.equal(res.applied, true);
+      assert.equal(res.mode, 'off');
+      const saved = JSON.parse(readFileSync(configPath, 'utf8'));
+      assert.deepEqual(saved.restore.bots.dev, { model: 'p/pro', reasoningEffort: 'low' });
+      assert.deepEqual(saved.restore.bots.alma, { model: 'p/pro', reasoningEffort: 'high' }, 'untouched bot keeps its snapshot');
+      assert.deepEqual(saved.green.bots, baseConfig().green.bots, 'green config must stay untouched');
+      const botPuts = calls.filter(c => c.method === 'PUT' && c.path.startsWith('/api/bots/'));
+      assert.deepEqual(botPuts.map(c => [c.path, c.body]), [
+        ['/api/bots/dev', { model: 'p/pro', reasoningEffort: 'low' }]
+      ]);
+      assert.equal(state.bots.find(b => b.slug === 'dev').reasoningEffort, 'low');
+      assert.equal(state.bots.find(b => b.slug === 'alma').reasoningEffort, 'high');
+    }
+
+    // on 态：actual == green（p/cheap）→ mode on → 只更新 restore 快照，不 PUT /api/bots
+    writeFileSync(configPath, `${JSON.stringify(baseConfig(), null, 2)}\n`, 'utf8');
+    {
+      const { apiFetch, state, calls } = createGreenApiMock({
+        bots: [
+          { slug: 'alma', name: 'Alma', model: 'p/cheap', reasoningEffort: 'low' },
+          { slug: 'dev', name: 'Dev', model: 'p/cheap', reasoningEffort: 'low' }
+        ],
+        settings
+      });
+      const res = await saveGreenRestore(
+        { bots: { dev: { model: 'p/new', reasoningEffort: 'max' } } },
+        { configPath, apiFetch, skipCatalog: true, catalog: [] }
+      );
+      assert.equal(res.ok, true);
+      assert.equal(res.applied, false);
+      assert.equal(res.mode, 'on');
+      const saved = JSON.parse(readFileSync(configPath, 'utf8'));
+      assert.deepEqual(saved.restore.bots.dev, { model: 'p/new', reasoningEffort: 'max' });
+      const botPuts = calls.filter(c => c.method === 'PUT' && c.path.startsWith('/api/bots/'));
+      assert.equal(botPuts.length, 0, 'on mode must only update the restore snapshot');
+      assert.equal(state.bots.find(b => b.slug === 'dev').model, 'p/cheap');
+      assert.equal(state.bots.find(b => b.slug === 'dev').reasoningEffort, 'low');
+    }
+
+    // syncFromAlma：把 restore 快照刷新为 /api/bots 当前值（修 @dev 漂移）
+    writeFileSync(configPath, `${JSON.stringify(baseConfig(), null, 2)}\n`, 'utf8');
+    {
+      const { apiFetch, calls } = createGreenApiMock({
+        bots: [
+          { slug: 'alma', name: 'Alma', model: 'p/pro', reasoningEffort: 'high' },
+          { slug: 'dev', name: 'Dev', model: 'p/pro', reasoningEffort: 'medium' }
+        ],
+        settings
+      });
+      const res = await saveGreenRestore(
+        { syncFromAlma: true },
+        { configPath, apiFetch, skipCatalog: true, catalog: [] }
+      );
+      assert.equal(res.ok, true);
+      const saved = JSON.parse(readFileSync(configPath, 'utf8'));
+      assert.deepEqual(saved.restore.bots.dev, { model: 'p/pro', reasoningEffort: 'medium' });
+      assert.deepEqual(saved.restore.bots.alma, { model: 'p/pro', reasoningEffort: 'high' });
+      assert.ok(calls.some(c => c.method === 'PUT' && c.path === '/api/bots/dev' && c.body.reasoningEffort === 'medium'));
+    }
+
+    // 坏 JSON：拒绝覆写且不调用 Alma API
+    const broken = '{ "version": 1, "restore": { "bots": ';
+    writeFileSync(configPath, broken, 'utf8');
+    {
+      const { apiFetch, calls } = createGreenApiMock({ bots: [{ slug: 'dev', name: 'Dev', model: 'p/pro', reasoningEffort: 'high' }], settings });
+      const res = await saveGreenRestore(
+        { bots: { dev: { model: 'p/new', reasoningEffort: 'low' } } },
+        { configPath, apiFetch, skipCatalog: true, catalog: [] }
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.error, 'config_corrupted');
+      assert.equal(readFileSync(configPath, 'utf8'), broken);
+      assert.equal(calls.length, 0);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('panel: green config dialog lists all bots including @alma with normal-model column', async () => {
+  const env = createPanelEnv();
+  const { S, doc } = env;
+  const statusData = {
+    mode: 'off',
+    switchableMatched: 0,
+    switchableTotal: 1,
+    configError: null,
+    catalog: [
+      { id: 'p/cheap', providerId: 'p', providerName: 'P', modelId: 'cheap', label: 'Cheap', reasoningLevels: ['low', 'high'] },
+      { id: 'p/pro', providerId: 'p', providerName: 'P', modelId: 'pro', label: 'Pro', reasoningLevels: ['low', 'medium', 'high'] }
+    ],
+    botRows: [
+      {
+        slug: 'alma', id: 'alma', name: '乌',
+        actual: { model: 'p/pro', effort: 'high' },
+        greenTarget: { model: 'p/cheap', effort: 'low' },
+        restoreTarget: { model: 'p/cheap', effort: 'low' },
+        matched: false, matchRestore: true, switchable: false
+      },
+      {
+        slug: 'dev', id: 'dev', name: '开发经理',
+        actual: { model: 'p/pro', effort: 'medium' },
+        greenTarget: { model: 'p/cheap', effort: 'low' },
+        restoreTarget: { model: 'p/pro', effort: 'high' },
+        matched: false, matchRestore: false, switchable: true
+      }
+    ],
+    config: {
+      version: 1,
+      green: {
+        bots: {
+          alma: { model: 'p/cheap', reasoningEffort: 'low' },
+          dev: { model: 'p/cheap', reasoningEffort: 'low' }
+        }
+      },
+      restore: {
+        bots: {
+          alma: { model: 'p/pro', reasoningEffort: 'high' },
+          dev: { model: 'p/pro', reasoningEffort: 'high' }
+        }
+      }
+    }
+  };
+  const calls = [];
+  env.sandbox.window.OhMyAlma = {
+    isAlma: true,
+    request: async (name, input) => {
+      calls.push({ name, input });
+      if (name === 'green.status') return statusData;
+      if (name === 'green.saveConfig') return { ok: true, applied: false, status: statusData };
+      if (name === 'green.saveRestore') return { ok: true, applied: true, mode: 'off', errors: [], status: statusData };
+      return null;
+    }
+  };
+  assert.ok(env.sandbox.window.OMT_APP && typeof env.sandbox.window.OMT_APP.openGreenConfigDialog === 'function');
+
+  env.sandbox.window.OMT_APP.openGreenConfigDialog();
+  await new Promise(r => setTimeout(r, 10));
+  const body = doc.getElementById('dialogBody').innerHTML;
+  // @alma（switchable=false）不再被隐藏，两个 bot 都渲染
+  assert.match(body, /data-slug="alma"/, '@alma must not be hidden by switchable filter');
+  assert.match(body, /data-slug="dev"/);
+  assert.equal((body.match(/class="green-cfg-row"/g) || []).length, 2);
+  // 每个 bot 双列：节能模型 + 正常态模型
+  assert.equal((body.match(/class="green-cfg-pair"/g) || []).length, 2);
+  assert.equal((body.match(/class="green-cfg-sub is-green"/g) || []).length, 2);
+  assert.match(body, /节能模型/);
+  assert.match(body, /正常态（非节能）/);
+  assert.match(body, /data-green-model="alma"/);
+  assert.match(body, /data-restore-model="alma"/);
+  assert.match(body, /data-restore-model="dev"/);
+  assert.match(body, /data-restore-effort="dev"/);
+  // off 态说明：保存正常态模型会同时更新 Alma
+  assert.match(body, /保存正常态模型会同时更新 Alma 中机器人当前设置/);
+
+  const almaRow = body.slice(body.indexOf('data-slug="alma"'), body.indexOf('data-slug="dev"'));
+  const devRow = body.slice(body.indexOf('data-slug="dev"'));
+  // @alma：restore 快照与 actual 一致（p/pro/high）→ 已同步，不显示漂移按钮
+  assert.match(almaRow, /green-cfg-tag is-ok green-cfg-restore-state">与 Alma 一致/);
+  assert.doesNotMatch(almaRow, /data-restore-sync/);
+  // @dev：restore 快照 high 与 actual medium 不一致 → 漂移 + 从 Alma 同步按钮
+  assert.match(devRow, /green-cfg-tag is-drift green-cfg-restore-state">与 Alma 不一致/);
+  assert.match(devRow, /data-restore-sync="dev"/);
+  assert.match(devRow, /从 Alma 同步/);
+
+  // restore 快照缺失时用 GET /api/bots 当前模型反显（并标未记录快照）
+  delete statusData.config.restore.bots.dev;
+  env.sandbox.window.OMT_APP.openGreenConfigDialog();
+  await new Promise(r => setTimeout(r, 10));
+  const body2 = doc.getElementById('dialogBody').innerHTML;
+  const devRow2 = body2.slice(body2.indexOf('data-slug="dev"'));
+  assert.match(devRow2, /green-cfg-tag is-warn green-cfg-restore-state">未记录快照/);
+  assert.match(devRow2, /data-restore-sync="dev"/);
+  assert.match(devRow2, /data-restore-model="dev"[^>]*>[\s\S]*?<option value="p\/pro" selected>/, 'missing snapshot falls back to /api/bots actual model');
+
+  // on 态提示：正常态模型只更新恢复快照，关闭节能后生效
+  statusData.mode = 'on';
+  env.sandbox.window.OMT_APP.openGreenConfigDialog();
+  await new Promise(r => setTimeout(r, 10));
+  const body3 = doc.getElementById('dialogBody').innerHTML;
+  assert.match(body3, /修改正常态模型只更新恢复快照，关闭节能后才会写入 Alma/);
+});
+
+test('watchdog config: status exposes config, falls back to config file, clamps and defaults', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-wd-cfg-'));
+  try {
+    const cfgDir = join(home, '.config', 'alma');
+    mkdirSync(cfgDir, { recursive: true });
+    const configPath = join(cfgDir, 'room-watchdog-config.json');
+    const depsBase = { home, platform: 'linux', readFile: p => readFileSync(p, 'utf8'), exists: p => existsSync(p) };
+    const apiWith = payload => async (path, init = {}) => {
+      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: true, status: 'enabled' }];
+      if (path === '/api/plugins/execute-command') {
+        const body = JSON.parse(init.body || '{}');
+        if (body.commandId === 'room-watchdog.status') return { success: true, result: payload };
+      }
+      return null;
+    };
+
+    // 1) 插件 status 直接带 config → 透出
+    const pluginCfg = { intervalSec: 300, silenceSec: 900, cooldownSec: 600, maxWakes: 3, roomId: 'room_abc-123' };
+    let st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false, config: pluginCfg }) }).status();
+    assert.deepEqual(st.config, pluginCfg);
+
+    // 2) 插件未上报 config → 只读配置文件兜底，越界钳制 + 缺字段/非法房间回退
+    writeFileSync(configPath, JSON.stringify({ intervalSec: 5, silenceSec: 999999, maxWakes: 99, roomId: 'bad id' }), 'utf8');
+    st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false }) }).status();
+    assert.deepEqual(st.config, { intervalSec: 30, silenceSec: 86400, cooldownSec: 1800, maxWakes: 10, roomId: '' });
+
+    // 3) 配置文件损坏 → 回退默认值并记入 errors，不抛错
+    writeFileSync(configPath, '{not json', 'utf8');
+    st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false }) }).status();
+    assert.deepEqual(st.config, { intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: '' });
+    assert.ok(st.errors.some(e => e.step === 'read config'));
+
+    // 4) 配置文件缺失 → 默认值
+    rmSync(configPath);
+    st = await createWatchdogService({ ...depsBase, apiFetch: apiWith({ enabled: true, paused: false }) }).status();
+    assert.equal(st.config.intervalSec, 120);
+    assert.equal(st.config.roomId, '', '仓库默认房间 ID 必须为空（不写死本机房间）');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('watchdog config: saveConfig rejects out-of-range values and proxies room-watchdog.config.save', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'oh-my-alma-wd-save-'));
+  try {
+    const calls = [];
+    const api = async (path, init = {}) => {
+      if (path === '/api/plugins') return [{ id: 'room-watchdog', enabled: true, status: 'enabled' }];
+      if (path === '/api/plugins/execute-command') {
+        const body = JSON.parse(init.body || '{}');
+        calls.push(body);
+        if (body.commandId === 'room-watchdog.config.save') {
+          const c = body.args[0];
+          if (c.roomId === 'fail_room') return { success: true, result: { ok: false, error: 'disk full' } };
+          return { success: true, result: { ok: true, config: c } };
+        }
+        if (body.commandId === 'room-watchdog.status') return { ok: true, result: { enabled: true, paused: false } };
+      }
+      return null;
+    };
+    const svc = createWatchdogService({
+      home, platform: 'linux', apiFetch: api,
+      readFile: p => readFileSync(p, 'utf8'), exists: p => existsSync(p)
+    });
+
+    const good = { intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 4, roomId: 'room_abc-123' };
+    for (const bad of [
+      { ...good, intervalSec: 29 },
+      { ...good, intervalSec: 3601 },
+      { ...good, silenceSec: 59 },
+      { ...good, cooldownSec: -1 },
+      { ...good, cooldownSec: 86401 },
+      { ...good, maxWakes: 0 },
+      { ...good, maxWakes: 11 },
+      { ...good, intervalSec: 'abc' },
+      { ...good, roomId: 'bad id' },
+      { ...good, roomId: 'short' },
+      null
+    ]) {
+      const r = await svc.saveConfig(bad);
+      assert.equal(r.ok, false);
+      assert.ok(r.error);
+    }
+    assert.equal(calls.length, 0, 'invalid config must not hit execute-command');
+
+    // 合法配置：走 room-watchdog.config.save，args=[cfg]，强制取整
+    const ok = await svc.saveConfig({ ...good, intervalSec: 60.4, maxWakes: '4' });
+    assert.equal(ok.ok, true);
+    assert.deepEqual(ok.config, good);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].commandId, 'room-watchdog.config.save');
+    assert.deepEqual(calls[0].args, [good]);
+
+    // 插件返回错误 → 透传 ok/error
+    const fail = await svc.saveConfig({ ...good, roomId: 'fail_room' });
+    assert.equal(fail.ok, false);
+    assert.equal(fail.error, 'disk full');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('watchdog config: normalize/validate fall back to defaults, clamp on read and reject on write', () => {
+  assert.deepEqual(normalizeWatchdogConfig(null), WATCHDOG_DEFAULT_CONFIG);
+  assert.deepEqual(normalizeWatchdogConfig('garbage'), WATCHDOG_DEFAULT_CONFIG);
+  assert.deepEqual(normalizeWatchdogConfig([]), WATCHDOG_DEFAULT_CONFIG);
+  assert.deepEqual(
+    normalizeWatchdogConfig({ intervalSec: 'NaN', silenceSec: -5, cooldownSec: 1e9, maxWakes: 2.6, roomId: 'x' }),
+    { intervalSec: 120, silenceSec: 60, cooldownSec: 86400, maxWakes: 3, roomId: '' }
+  );
+  assert.deepEqual(
+    normalizeWatchdogConfig({ intervalSec: 45, silenceSec: 600, cooldownSec: 0, maxWakes: 1, roomId: 'room_abc-123' }),
+    { intervalSec: 45, silenceSec: 600, cooldownSec: 0, maxWakes: 1, roomId: 'room_abc-123' }
+  );
+
+  const low = validateWatchdogConfig({ intervalSec: 5, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: 'room_abc-123' });
+  assert.equal(low.ok, false);
+  assert.match(low.error, /intervalSec/);
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: 'bad id' }).ok, false);
+  assert.equal(validateWatchdogConfig({ intervalSec: 120, silenceSec: 720, cooldownSec: 1800, maxWakes: 2, roomId: 'short' }).ok, false);
+  const good = validateWatchdogConfig({ intervalSec: 30.6, silenceSec: 60, cooldownSec: 0, maxWakes: 10, roomId: ' room_abc-123 ' });
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.config, { intervalSec: 31, silenceSec: 60, cooldownSec: 0, maxWakes: 10, roomId: 'room_abc-123' });
+
+  // 仓库默认配置不能写死任何本机房间 ID（开源红线：零本机私人标识）
+  assert.equal(WATCHDOG_DEFAULT_CONFIG.roomId, '');
+  const mainSrc = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+  const defBlock = mainSrc.slice(mainSrc.indexOf('WATCHDOG_DEFAULT_CONFIG'), mainSrc.indexOf('WATCHDOG_CONFIG_LIMITS'));
+  assert.ok(/roomId:\s*''/.test(defBlock), 'WATCHDOG_DEFAULT_CONFIG.roomId 必须为空串');
+  assert.ok(!/roomId:\s*'[A-Za-z0-9_-]{6,64}'/.test(defBlock), 'WATCHDOG_DEFAULT_CONFIG 不得硬编码房间 ID');
+  // 空房间 ID = 未配置：normalize 保留空串，validate 允许空串
+  assert.equal(normalizeWatchdogConfig({ intervalSec: 60, roomId: '' }).roomId, '');
+  const emptyRoom = validateWatchdogConfig({ intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2, roomId: '' });
+  assert.equal(emptyRoom.ok, true);
+  assert.equal(emptyRoom.config.roomId, '');
+  const noRoom = validateWatchdogConfig({ intervalSec: 60, silenceSec: 600, cooldownSec: 300, maxWakes: 2 });
+  assert.equal(noRoom.ok, true);
+  assert.equal(noRoom.config.roomId, '');
+  // 面板弹窗同样不得硬编码房间 ID（空值应提示未配置，而不是填一个写死的房间）
+  const appSrc = readFileSync(new URL('../panel/app.js', import.meta.url), 'utf8');
+  assert.ok(/roomId: typeof raw\?\.roomId === 'string' \? raw\.roomId\.trim\(\) : ''/.test(appSrc), 'panel/app.js 房间 ID 兜底必须为空');
+  assert.ok(!/roomId: typeof raw\?\.roomId === 'string' && raw\.roomId \? raw\.roomId : '[^']+'/.test(appSrc), 'panel/app.js 不得硬编码房间 ID');
 });

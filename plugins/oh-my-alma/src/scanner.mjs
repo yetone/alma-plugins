@@ -11,7 +11,7 @@ const DISCOVERY_INTERVAL_MS = 20_000;
 const HUGE_FILE_BYTES = 2 * 1024 * 1024; // 2 MiB threshold for tail-first cold mount
 const TAIL_BYTES = 64 * 1024;   // 64KB tail read on cold mount
 const UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-const CHECKPOINT_VERSION = 5;
+const CHECKPOINT_VERSION = 6;
 
 const NEEDLE_STRINGS = [
   '"usage"',
@@ -381,8 +381,11 @@ export function parseJsonlLine(line, sourceId, filePath, machine = 'local', file
     const isErr = obj.type === 'ERROR_MESSAGE' || obj.status === 'ERROR' || Boolean(obj.isError || obj.error);
     const hasTopTokens = obj.input_tokens != null || obj.output_tokens != null || obj.cache_read_tokens != null;
     const usage = obj?.message?.usage || obj?.usage || obj?.usageMetadata || (hasTopTokens ? obj : null);
-    const inputTokens = Math.max(0, Number(usage?.input_tokens ?? usage?.promptTokenCount ?? usage?.input ?? 0));
+    const rawInput = Math.max(0, Number(usage?.input_tokens ?? usage?.promptTokenCount ?? usage?.input ?? 0));
     const cacheReadTokens = Math.max(0, Number(usage?.cache_read_input_tokens ?? usage?.cache_read_tokens ?? usage?.cachedContentTokenCount ?? 0));
+    // Gemini promptTokenCount 含 cachedContentTokenCount；agy 的 input_tokens 已是未命中缓存的 fresh input
+    const inputIncludesCache = usage?.input_tokens == null && usage?.cachedContentTokenCount != null;
+    const inputTokens = inputIncludesCache ? Math.max(0, rawInput - cacheReadTokens) : rawInput;
     const cacheWriteTokens = Math.max(0, Number(usage?.cache_creation_input_tokens ?? usage?.cache_write ?? 0));
     const outputTokens = Math.max(0, Number(usage?.output_tokens ?? usage?.candidatesTokenCount ?? usage?.output ?? 0));
     if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0 && !isErr) return null;
@@ -465,8 +468,11 @@ export function parseJsonlLine(line, sourceId, filePath, machine = 'local', file
   const rawInput = Math.max(0, Number(u.input_tokens ?? u.prompt_tokens ?? u.promptTokenCount ?? u.input ?? 0));
   const cacheReadTokens = Math.max(0, Number(u.cache_read_input_tokens ?? u.cached_input_tokens ?? u.cache_read_tokens ?? u.cached_tokens ?? u.cachedContentTokenCount ?? u.cached ?? u.cache_read ?? 0));
   const cacheWriteTokens = Math.max(0, Number(u.cache_creation_input_tokens ?? u.cache_write_input_tokens ?? u.cache_write ?? 0));
-  // Gemini m.tokens.input 含 cached，统一归一化为 fresh input
-  const inputTokens = geminiTokens && u.cached != null
+  // Gemini 与 OpenAI 兼容协议中 promptTokenCount / prompt_tokens 含缓存输入，统一归一化为 fresh input
+  const inputIncludesCache = (geminiTokens && u.cached != null)
+    || (u.promptTokenCount != null && u.cachedContentTokenCount != null)
+    || (u.prompt_tokens != null && (u.cached_tokens != null || u.cached_input_tokens != null));
+  const inputTokens = inputIncludesCache
     ? Math.max(0, rawInput - cacheReadTokens)
     : rawInput;
   const thinkingTokens = Math.max(0, Number(
@@ -790,6 +796,9 @@ export function createScanner({ home = homedir(), checkpointPath = null, env = p
         prev.estimated = Boolean(rec.estimated);
       }
       if (rec.ttftMs > (prev.ttftMs || 0)) prev.ttftMs = rec.ttftMs;
+      if (Number(rec.contextTokens) > 0 && (rec.ts >= prev.ts || !(Number(prev.contextTokens) > 0))) {
+        prev.contextTokens = Math.round(Number(rec.contextTokens));
+      }
       if ((!prev.model || prev.model === 'unknown') && rec.model && rec.model !== 'unknown') prev.model = rec.model;
       const isWeakProject = p => !p || p === 'unknown' || /^\d{2}$/.test(p) || p === 'sessions';
       if (rec.cwd && (!prev.cwd || (isWeakProject(prev.project) && !isWeakProject(rec.project)))) {

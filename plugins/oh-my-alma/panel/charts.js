@@ -42,13 +42,17 @@
   }
 
   function fmtAxisVal(v) {
+    // 仅坐标轴去尾零（100.00M → 100M），KPI 的 2 位精度不动
+    const stripZero = s => String(s)
+      .replace(/(\.\d*?[1-9])0+([A-Za-z%]?)$/, '$1$2')
+      .replace(/\.0+([A-Za-z%]?)$/, '$1');
     const m = S.state.chartMetric;
     if (v <= 0) return '0';
-    if (m === 'tokens') return S.fmtCompactTok(v);
+    if (m === 'tokens') return stripZero(S.fmtCompactTok(v));
     if (m === 'cost') {
       const sym = S.state.currency === 'CNY' ? '¥' : '$';
       const scaled = v * (S.state.currency === 'CNY' ? (S.state.usdToCny || 7.25) : 1);
-      return sym + (scaled >= 10 ? Math.round(scaled) : scaled.toFixed(1));
+      return stripZero(sym + (scaled >= 10 ? Math.round(scaled) : scaled.toFixed(1)));
     }
     if (m === 'reqs') return String(Math.round(v));
     return String(Math.round(v));
@@ -134,6 +138,7 @@
     }
 
     if (!buckets.length || !hasData) {
+      st.trendColorMap = { group: st.chartGroup, colors: {} };
       const msg = isSpeed
         ? (st.lang === 'zh' ? '该时间段暂无有效速度样本' : 'No speed samples in this range')
         : (st.lang === 'zh' ? '该时间段暂无用量记录' : 'No usage records in this range');
@@ -147,6 +152,10 @@
     const topKeys = sorted.slice(0, MAX_SERIES).map(x => x[0]);
     const otherKeys = sorted.slice(MAX_SERIES).map(x => x[0]);
     const colors = IC.assignSeriesColors(st.chartGroup, topKeys);
+    st.trendColorMap = {
+      group: st.chartGroup,
+      colors: Object.fromEntries(topKeys.map((k, i) => [k, colors[i]]))
+    };
     const series = topKeys.map((k, idx) => {
       const lbl = st.chartGroup === 'source' && IC.SRC_LABELS[k]
         ? (st.lang === 'zh' ? IC.SRC_LABELS[k].zh : IC.SRC_LABELS[k].en)
@@ -164,7 +173,7 @@
         series.push({
           key: '__other__',
           name: st.lang === 'zh' ? `其他 (${otherKeys.length})` : `Others (${otherKeys.length})`,
-          color: document.documentElement.classList.contains('dark') ? '#64748B' : '#94A3B8',
+          color: 'var(--c-other)',
           total: ot
         });
       }
@@ -197,7 +206,7 @@
     }
     const maxVal = niceMax(rawMax || 1);
 
-    const W = 340, H = 152, L = 38, R = 6, T = 10, B = 20, ph = H - T - B, pw = W - L - R;
+    const W = 340, H = 152, L = 34, R = 6, T = 10, B = 20, ph = H - T - B, pw = W - L - R;
     const bw = pw / buckets.length;
     const every = isHourly ? 4 : Math.max(1, Math.ceil(buckets.length / 6));
 
@@ -236,9 +245,9 @@
           if (hidden.has(series[sc].key)) continue;
           const v = grid[bi][sc] || 0;
           if (v <= 0) continue;
-          const h = Math.max(1.2, (v / maxVal) * ph);
+          const h = Math.max(2, (v / maxVal) * ph);
           stackY -= h;
-          svg += `<rect x="${x.toFixed(1)}" y="${stackY.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.6" fill="${S.escHtml(series[sc].color)}"/>`;
+          svg += `<rect x="${x.toFixed(1)}" y="${stackY.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.6" fill="${S.escHtml(series[sc].color)}" stroke="var(--card-solid)" stroke-width="1"/>`;
         }
       }
     }
@@ -249,6 +258,14 @@
         svg += `<text class="axis" x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle">${S.escHtml(buckets[bi].label)}</text>`;
       }
       svg += `<rect class="hit" data-bi="${bi}" x="${(L + bi * bw).toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${ph}"/>`;
+    }
+    if (st.range === 'today' && isHourly && buckets.length === 24) {
+      const now = new Date();
+      const nowFrac = Number.isFinite(rep?.nowHour) ? rep.nowHour : (now.getHours() + now.getMinutes() / 60);
+      const nowX = L + Math.min(24, Math.max(0, nowFrac)) * bw;
+      svg += `<line class="now-line" x1="${nowX.toFixed(1)}" x2="${nowX.toFixed(1)}" y1="${T}" y2="${T + ph}"/>`;
+      const flip = nowX > W - 36;
+      svg += `<text class="now-lbl" x="${(flip ? nowX - 3 : nowX + 3).toFixed(1)}" y="${T + 9}" text-anchor="${flip ? 'end' : 'start'}">${st.lang === 'zh' ? '现在' : 'Now'}</text>`;
     }
     svg += '</svg>';
     svgHost.innerHTML = svg;
@@ -413,12 +430,13 @@
     const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(T + ph).toFixed(1)} L${pts[0][0].toFixed(1)},${(T + ph).toFixed(1)} Z`;
     const isLive = snap.status === 'live';
     const stroke = isLive ? 'var(--ok)' : 'var(--accent)';
+    const areaInk = isLive ? 'var(--c-cache)' : 'var(--c-tokens)';
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Live throughput">
       <defs>
         <linearGradient id="monAreaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${isLive ? '#10B981' : '#6366F1'}" stop-opacity="0.30"/>
-          <stop offset="100%" stop-color="${isLive ? '#10B981' : '#6366F1'}" stop-opacity="0.02"/>
+          <stop offset="0%" style="stop-color:${areaInk};stop-opacity:0.30"/>
+          <stop offset="100%" style="stop-color:${areaInk};stop-opacity:0.02"/>
         </linearGradient>
       </defs>`;
     [0, 0.5, 1].forEach(f => {
@@ -465,5 +483,5 @@
     host.addEventListener('pointerleave', () => showBar(S.state.monitor.selectedBarIdx));
   }
 
-  window.OMT_CHARTS = { renderTrendChart, renderHeatmap, drawMonitorAreaChart };
+  window.OMT_CHARTS = { fmtAxisVal, renderTrendChart, renderHeatmap, drawMonitorAreaChart };
 })();

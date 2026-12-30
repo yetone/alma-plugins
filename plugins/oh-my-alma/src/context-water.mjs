@@ -40,11 +40,25 @@ export function fmtContextK(tokens) {
 
 export function singleTurnContextTokens(rec) {
   if (!rec) return 0;
+  // 真实单步上下文优先（Alma agent_op_traces.context_tokens / metadata.usage / Antigravity 日志），
+  // 缺失时才回退按整轮累计输入估算，避免多步工具调用累计值被误当窗口占用。
+  const explicit = Math.max(0, Number(rec.contextTokens ?? 0));
+  if (explicit > 0) return explicit;
   const input = Math.max(0, Number(rec.inputTokens ?? rec.input ?? 0));
   const cached = Math.max(0, Number(rec.cacheReadTokens ?? rec.cached ?? 0));
   const cacheWrite = Math.max(0, Number(rec.cacheWriteTokens ?? rec.cacheWrite ?? 0));
   if (rec.source === 'claude' || rec.source === 'alma') return input + cached + cacheWrite;
   return input + cached;
+}
+
+// Alma 的 usage_records.input_tokens 是整条消息内多次请求的累计值（会虚高十几倍）；
+// 真实单步上下文优先（agent_op_traces.context_tokens / metadata.usage / 日志），缺失才回退累计估算。
+export function recordContextTokens(rec) {
+  return singleTurnContextTokens(rec);
+}
+
+function buildSessionLabel(srcName, project, branch, title, session) {
+  return `${srcName} · ${formatSessionLabel(project, branch, title, session)}`;
 }
 
 function readSliceUtf8(fd, pos, len) {
@@ -92,8 +106,11 @@ function formatSessionLabel(project, branch, title, session) {
   const ws = project && project !== 'unknown'
     ? (branch && branch !== 'main' && branch !== 'master' ? `${project}/${branch}` : project)
     : '';
+  const cleanTitle = title ? String(title).replace(/\s+/g, ' ').trim() : '';
+  const shortTitle = cleanTitle.length > 22 ? `${cleanTitle.slice(0, 22)}…` : cleanTitle;
+  if (ws && shortTitle) return `${shortTitle} · ${ws}`;
+  if (shortTitle) return shortTitle;
   if (ws) return ws;
-  if (title) return title;
   return session ? String(session).slice(0, 8) : '未知会话';
 }
 
@@ -209,9 +226,10 @@ function scanAntigravityActiveSessions(homeDir, cutoffTs, resolveWorktree) {
           project: wt.project,
           branch: wt.branch,
           cwd,
-          label: formatSessionLabel(wt.project, wt.branch, title, session),
+          label: buildSessionLabel('Antigravity', wt.project, wt.branch, title, session),
           ts: rowTs,
-          contextTokens: ctxTokens
+          contextTokens: ctxTokens,
+          contextWindow: 1_000_000
         };
         out.push(found);
         break;
@@ -249,15 +267,17 @@ export function evaluateContextWater(opts = {}) {
     }
   }
 
-  // 遍历所有记录并按 source:sessionPrefix 保留近 15 分钟内最新一条有效成功记录（避免与 Antigravity 12 位短 ID 重复）
+  // 遍历所有记录并按会话保留近 15 分钟内最新一条有效成功记录（Alma 用完整 thread ID，避免跨会话误标当前对话）
   for (const ev of records) {
     if (!ev || (ev.ts || 0) < cutoff) continue;
     const src = ev.source || 'unknown';
     if (!isEnabled(src)) continue;
+    // aux / 子代理后台请求不代表用户会话的上下文窗口，排除在活跃水位之外
+    if (ev.isSubagent || ev.isAux) continue;
     if (ev.isError || (ev.status && ev.status !== 'ok')) continue;
     const sess = String(ev.sessionId || ev.session || 'default');
-    const key = `${src}:${sessionPrefix(sess) || sess}`;
-    const ctxTokens = singleTurnContextTokens(ev);
+    const key = src === 'alma' ? `${src}:${sess}` : `${src}:${sessionPrefix(sess) || sess}`;
+    const ctxTokens = recordContextTokens(ev);
     if (ctxTokens <= 0) continue;
     const prev = bySession.get(key);
     if (prev && prev.ts >= ev.ts) continue;
@@ -267,21 +287,47 @@ export function evaluateContextWater(opts = {}) {
     bySession.set(key, {
       key,
       source: src,
-      session: prev?.session || sess,
+      session: sess,
       title,
       model: ev.model || prev?.model || undefined,
       project: wt.project || ev.project || prev?.project || 'unknown',
       branch: wt.branch || ev.branch || prev?.branch || undefined,
       cwd: ev.cwd || prev?.cwd || undefined,
+      contextWindow: Number(ev.contextWindow) > 0 ? Number(ev.contextWindow) : undefined,
       label: prev?.source === 'antigravity' && prev?.label
         ? prev.label
-        : `${srcName} · ${formatSessionLabel(wt.project || ev.project, wt.branch || ev.branch, title, sess)}`,
+        : buildSessionLabel(srcName, wt.project || ev.project, wt.branch || ev.branch, title, sess),
       ts: ev.ts,
       contextTokens: ctxTokens
     });
   }
 
   const activeThreadId = String(opts.activeThreadId || '').trim();
+  // 当前会话优先采用 Alma 原生 /api/threads/:id/context-usage 的真值，
+  // 解决房间主线程无 usage_records 行或压缩后旧值过时的问题。
+  const native = opts.activeThreadContext;
+  const nativeThreadId = String(native?.threadId || activeThreadId || '').trim();
+  const nativeTokens = Math.max(0, Number(native?.contextTokens || 0));
+  if (nativeThreadId && nativeTokens > 0) {
+    const key = `alma:${nativeThreadId}`;
+    const prev = bySession.get(key);
+    const wtProject = prev?.project || native?.project;
+    const title = native?.title || prev?.title;
+    bySession.set(key, {
+      key,
+      source: 'alma',
+      session: nativeThreadId,
+      title,
+      model: native?.model || prev?.model || undefined,
+      project: wtProject || 'unknown',
+      branch: prev?.branch || native?.branch || undefined,
+      cwd: prev?.cwd || native?.cwd || undefined,
+      contextWindow: Number(native?.contextWindow) > 0 ? Number(native.contextWindow) : prev?.contextWindow,
+      label: buildSessionLabel('Alma', wtProject, prev?.branch || native?.branch, title, nativeThreadId),
+      ts: Math.max(prev?.ts || 0, now),
+      contextTokens: nativeTokens,
+    });
+  }
   const almaActiveIds = new Set(
     (Array.isArray(opts.almaActiveThreads) ? opts.almaActiveThreads : [])
       .map(t => String(t?.id || '').trim())
@@ -317,7 +363,8 @@ export function evaluateContextWater(opts = {}) {
   const active = filtered.sort(
     (a, b) => Number(Boolean(b.isActiveThread)) - Number(Boolean(a.isActiveThread)) || b.contextTokens - a.contextTokens || b.ts - a.ts
   );
-  const top = active[0] || null;
+  // 展示顺序把当前对话置顶，但水位/top 必须按真实最大上下文判定，避免低占用的当前对话掩盖高危会话
+  const top = active.reduce((best, s) => (!best || s.contextTokens > best.contextTokens ? s : best), null);
   const warnTokens = warnK * 1000;
   const dangerTokens = dangerK * 1000;
   const exceeded = active.filter(s => s.contextTokens >= warnTokens);
@@ -334,8 +381,9 @@ export function buildContextAlertTooltip(exceeded, dangerK = 500) {
   const list = Array.isArray(exceeded) ? exceeded : [];
   if (!list.length) return '活跃上下文水位正常';
   const items = list.slice(0, 3).map(s => {
-    const pct = ((s.contextTokens / CONTEXT_BASE_1M) * 100).toFixed(0);
-    return `${s.label} ${fmtContextK(s.contextTokens)} (${pct}%/1M)`;
+    const base = Math.max(1000, Number(s.contextWindow) || CONTEXT_BASE_1M);
+    const pct = ((s.contextTokens / base) * 100).toFixed(0);
+    return `${s.label} ${fmtContextK(s.contextTokens)} (${pct}%)`;
   });
   if (list.length > 3) items.push(`+${list.length - 3}个`);
   return `ctx 预警 (高危≥${dangerK}k) ｜ ${items.join(' · ')}`.slice(0, 256);

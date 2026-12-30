@@ -4,14 +4,8 @@
   const IC = window.OMT_ICONS;
   const CH = window.OMT_CHARTS;
 
-  const MON_AGENT_COLORS = {
-    alma: '#0D9488',
-    claude: '#EA580C',
-    codex: '#059669',
-    antigravity: '#0284C7',
-    gemini: '#7C3AED',
-    pi: '#DB2777'
-  };
+  // 代理归因色沿用来源品牌色（明暗双主题，杜绝浅色 hex 泄漏到深色主题）
+  const MON_AGENT_KEYS = new Set(['alma', 'claude', 'codex', 'antigravity', 'gemini', 'pi']);
 
   const SOURCE_ENABLE_KEYS = {
     alma: 'enableAlma',
@@ -28,6 +22,73 @@
 
   function getEffectiveSnapshot() {
     return S.state.monitor.liveSnap || null;
+  }
+
+  function effectiveMonSession(snap) {
+    const sid = S.state.monitor.sessionId || 'auto';
+    if (sid === 'all') return null;
+    if (sid === 'auto') return snap?.detectedSession || null;
+    return (snap?.sessions || []).find(s => s.sessionId === sid) || null;
+  }
+
+  function monKindLabel(kind) {
+    return kind === 'herdr' ? 'herdr' : kind === 'alma' ? 'Alma' : 'CLI';
+  }
+
+  function monKindBadge(kind) {
+    return `<span class="mon-kind-badge is-${S.escHtml(kind || 'cli')}">${monKindLabel(kind)}</span>`;
+  }
+
+  function monSessionOptions(snap) {
+    const st = S.state;
+    const cur = st.monitor.sessionId || 'auto';
+    const det = snap?.detectedSession || null;
+    const autoLabel = det
+      ? `${st.lang === 'zh' ? '自动识别' : 'Auto'} · [${monKindLabel(det.kind)}] ${det.label || det.sessionId}`
+      : (st.lang === 'zh' ? '自动识别' : 'Auto');
+    const opts = [
+      `<option value="auto"${cur === 'auto' ? ' selected' : ''}>${S.escHtml(autoLabel)}</option>`,
+      `<option value="all"${cur === 'all' ? ' selected' : ''}>${st.lang === 'zh' ? '全部活跃会话' : 'All sessions'}</option>`
+    ];
+    for (const s of snap?.sessions || []) {
+      opts.push(`<option value="${S.escHtml(s.sessionId)}"${cur === s.sessionId ? ' selected' : ''}>[${monKindLabel(s.kind)}] ${S.escHtml(s.label || s.project)}</option>`);
+    }
+    return opts.join('');
+  }
+
+  function fmtHerdrDur(ms) {
+    if (!ms || ms <= 0) return '—';
+    const sec = ms / 1000;
+    if (sec < 60) return `${sec.toFixed(sec >= 10 ? 1 : 2)}s`;
+    return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`;
+  }
+
+  function fmtHerdrTok(n) {
+    return S.fmtCompactTok ? S.fmtCompactTok(n) : S.fmtMonTok(n);
+  }
+
+  function fmtHerdrSpeed(v) {
+    return Number(v) > 0 ? `${v} tok/s` : '—';
+  }
+
+  // Alma 同款 9 行「用量」卡片（TTFT / 峰值 Token/秒 无实测时显示 —）
+  function buildHerdrUsageCardHtml(turn, zh) {
+    const note = zh ? 'CLI 日志未记录' : 'Not in CLI log';
+    const rows = [
+      [zh ? '输入 Token' : 'Input Tokens', fmtHerdrTok(turn.totalInputTokens)],
+      [zh ? '输出 Token' : 'Output Tokens', fmtHerdrTok(turn.outputTokens) + (turn.thinkingTokens > 0 ? ` <span class="muted">(${zh ? '含思考' : 'incl. think'} ${fmtHerdrTok(turn.thinkingTokens)})</span>` : '')],
+      [zh ? '缓存读取' : 'Cache Read', fmtHerdrTok(turn.cacheReadTokens)],
+      [zh ? '缓存命中率' : 'Cache Hit', `${turn.cacheHitRate || 0}%`],
+      [zh ? '总 Token' : 'Total Tokens', fmtHerdrTok(turn.totalTokens)],
+      [zh ? '首个 Token 时间' : 'Time to First Token', turn.ttftMs > 0 ? fmtHerdrDur(turn.ttftMs) : `— <span class="muted">(${note})</span>`],
+      [zh ? '总耗时' : 'Duration', fmtHerdrDur(turn.durationMs) + (turn.durationEstimated ? ` <span class="muted">≈</span>` : '')],
+      [zh ? 'Token/秒' : 'Tokens/s', turn.avgTokPerSec > 0 ? `${turn.avgTokPerSec} tok/s` : '—'],
+      [zh ? '峰值 Token/秒' : 'Peak Tokens/s', `— <span class="muted">(${note})</span>`]
+    ];
+    return `<div class="herdr-usage-card">
+      <div class="herdr-usage-hd"><b class="sec-title">${zh ? '用量' : 'Usage'}</b><span class="grow"></span><span class="mono">${turn.unpriced ? `<span class="ptag-no">${zh ? '未定价' : 'unpriced'}</span>` : S.fmtMoney(turn.usd)}</span></div>
+      <dl class="mon-kv-grid">${rows.map(([k, v]) => `<div class="mon-kv-row"><dt>${S.escHtml(k)}</dt><dd class="mono">${v}</dd></div>`).join('')}</dl>
+    </div>`;
   }
 
   function renderHeaderStatus() {
@@ -197,11 +258,12 @@
       } else {
         ctxStrip.style.display = '';
         const level = cw.level || 'normal';
+        const isAlert = level === 'warn' || level === 'danger';
+        const expanded = st.ctxUserExpanded === null ? isAlert : Boolean(st.ctxUserExpanded);
         ctxStrip.className = 'card ctx-card' + (level === 'danger' ? ' danger' : level === 'warn' ? ' warn' : '');
-        const expanded = st.ctxExpanded !== false;
         const warnK = Number(cw.warnK || st.warnK || 400);
         const dangerK = Number(cw.dangerK || st.dangerK || 500);
-        const topTokens = Number(list[0]?.contextTokens || 0);
+        const topTokens = Number(cw.top?.contextTokens || list[0]?.contextTokens || 0);
         const maxScale = Math.max(1000, dangerK * 1.4, Math.ceil((topTokens / 1000) / 100) * 100);
         const badgeTxt = level === 'danger'
           ? (zh ? `高危 ≥${dangerK}k` : `Danger ≥${dangerK}k`)
@@ -209,7 +271,7 @@
             ? (zh ? `预警 ≥${warnK}k` : `Warn ≥${warnK}k`)
             : (zh ? `${list.length} 个活跃` : `${list.length} active`);
         const hd = `<div class="ctx-hd" id="ctxToggle" role="button" tabindex="0" aria-expanded="${expanded ? 'true' : 'false'}">
-          <b class="sec-title">${IC.UI_SVG.alert} ${zh ? '活跃上下文水位' : 'Active Context Watermark'}</b>
+          <b class="sec-title">${isAlert ? IC.UI_SVG.alert : '<i class="ctx-dot" aria-hidden="true"></i>'} ${zh ? '活跃上下文' : 'Active Context'}</b>
           <span class="ctx-badge">${S.escHtml(badgeTxt)}</span>
           <span class="grow"></span>
           <span class="muted num mono">${zh ? '最高 ' : 'Top '}${S.escHtml(S.fmtCtxK(topTokens))}</span>
@@ -220,48 +282,81 @@
           ctxStrip.classList.add('is-collapsed');
         } else {
           ctxStrip.classList.remove('is-collapsed');
-          const rowsHtml = list.slice(0, 4).map(it => {
+          const limit = st.ctxShowAll ? list.length : 4;
+          const hiddenCount = Math.max(0, list.length - limit);
+          const rows = list.slice(0, limit);
+          const rowColors = IC.assignSeriesColors('session', rows.map(it => it.session || it.label || it.project || 'session'));
+          const rowsHtml = rows.map((it, idx) => {
             const k = Number(it.contextTokens || 0) / 1000;
             const pct = Math.min(100, (k / maxScale) * 100);
             const tone = k >= dangerK ? ' danger' : k >= warnK ? ' warn' : '';
             const m200 = Math.min(98, (200 / maxScale) * 100);
             const mWarn = Math.min(98, (warnK / maxScale) * 100);
             const brand = IC.getBrandMeta('source', it.source);
+            const rowColor = rowColors[idx] || brand.color;
             const label = it.label || it.project || it.title || it.session || 'session';
-            const btnTitle = zh ? '在访达中打开工作目录' : 'Open workspace folder';
+            const ctxWindow = Number(it.contextWindow) > 0 ? Number(it.contextWindow) : 1_000_000;
+            const ctxPct = Math.round((Number(it.contextTokens || 0) / ctxWindow) * 100);
+            const tipParts = [];
+            if (it.title) tipParts.push(it.title);
+            if (it.project && it.project !== 'unknown') tipParts.push(it.project);
+            if (it.model && it.model !== 'unknown') tipParts.push(it.model);
+            tipParts.push(`${S.fmtCtxK(it.contextTokens)} / ${S.fmtCtxK(ctxWindow)} (${ctxPct}%)`);
+            const isAlmaThread = it.source === 'alma' && Boolean(it.session);
+            if (isAlmaThread) tipParts.push(zh ? `打开 Alma 会话: ${it.title || it.session}` : `Open Alma thread: ${it.title || it.session}`);
+            else if (it.cwd) tipParts.push(zh ? `在访达打开目录: ${it.cwd}` : `Open folder: ${it.cwd}`);
+            const rowTitle = tipParts.join(' · ');
+            const btnTitle = isAlmaThread
+              ? (it.title
+                  ? (zh ? `打开 Alma 会话: ${it.title}` : `Open Alma thread: ${it.title}`)
+                  : (zh ? '打开 Alma 会话' : 'Open Alma thread'))
+              : it.cwd
+                ? (zh ? `在访达打开目录: ${it.cwd}` : `Open folder: ${it.cwd}`)
+                : (zh ? '无本地工作目录' : 'No workspace folder');
+            const wsBtn = (isAlmaThread || it.cwd)
+              ? `<button type="button" class="ws-btn" data-open-ws="1" data-sess="${S.escHtml(it.session || '')}" data-source="${S.escHtml(it.source || '')}" data-cwd="${S.escHtml(it.cwd || '')}" data-proj="${S.escHtml(it.project || '')}" data-branch="${S.escHtml(it.branch || '')}" title="${S.escHtml(btnTitle)}" aria-label="${S.escHtml(btnTitle)}">${IC.UI_SVG.external}</button>`
+              : '';
             const curBadge = it.isActiveThread
               ? `<span class="ctx-cur-badge">${zh ? '当前对话' : 'Current'}</span>`
               : '';
             return `<div class="ctx-item">
               <div class="ctx-top">
-                <span class="mini-b" style="--c:${brand.color}">${brand.svg}</span>
-                <span class="ctx-lbl" title="${S.escHtml(it.title || label)}">${S.escHtml(label)}</span>${curBadge}
-                <span class="ctx-val">${S.escHtml(S.fmtCtxK(it.contextTokens))}</span>
-                <button type="button" class="ws-btn" data-open-ws="1" data-sess="${S.escHtml(it.session || '')}" data-cwd="${S.escHtml(it.cwd || '')}" data-proj="${S.escHtml(it.project || '')}" data-branch="${S.escHtml(it.branch || '')}" title="${S.escHtml(btnTitle)}" aria-label="${S.escHtml(btnTitle)}">${IC.UI_SVG.external}</button>
+                <span class="mini-b" style="--c:${rowColor}">${brand.svg}</span>
+                <span class="ctx-lbl" title="${S.escHtml(rowTitle)}">${S.escHtml(label)}</span>${curBadge}
+                <span class="ctx-val${tone}">${S.escHtml(S.fmtCtxK(it.contextTokens))}<span class="ctx-pct">${ctxPct}%</span></span>
+                ${wsBtn}
               </div>
               <div class="ctx-track" title="${zh ? `标线：200k 阶梯价 / ${warnK}k 预警` : `Marks: 200k tier / ${warnK}k warn`}">
-                <div class="ctx-fill${tone}" style="width:${pct.toFixed(1)}%"></div>
+                <div class="ctx-fill${tone}" style="width:${pct.toFixed(1)}%;--bar:${rowColor}"></div>
                 <i class="ctx-mark" style="left:${m200.toFixed(1)}%"></i>
                 <i class="ctx-mark" style="left:${mWarn.toFixed(1)}%"></i>
               </div>
             </div>`;
           }).join('');
-          ctxStrip.innerHTML = hd + `<div class="ctx-list">${rowsHtml}</div>`;
+          const scaleHtml = `<div class="ctx-scale"><span>0</span><span>${zh ? '200k 阶梯' : '200k tier'} · ${warnK}k ${zh ? '预警' : 'warn'}</span><span>${zh ? '上限' : 'Max'} ${Math.round(maxScale)}k</span></div>`;
+          const moreBtn = list.length > 4
+            ? `<button type="button" class="ctx-more-btn" id="ctxMoreBtn">${st.ctxShowAll ? (zh ? '收起' : 'Show less') : (zh ? `+${hiddenCount} 个活跃会话 · 展开全部` : `+${hiddenCount} more · Show all`)}</button>`
+            : '';
+          ctxStrip.innerHTML = hd + `<div class="ctx-list">${rowsHtml}${scaleHtml}${moreBtn}</div>`;
         }
         const toggleEl = ctxStrip.querySelector('#ctxToggle');
         const onToggle = () => {
-          st.ctxExpanded = st.ctxExpanded === false;
-          S.saveUiState();
+          st.ctxUserExpanded = !expanded;
           renderCtxAndBudgetStrips(rep, cb);
         };
         toggleEl?.addEventListener('click', onToggle);
         toggleEl?.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } });
+        ctxStrip.querySelector('#ctxMoreBtn')?.addEventListener('click', () => {
+          st.ctxShowAll = !st.ctxShowAll;
+          renderCtxAndBudgetStrips(rep, cb);
+        });
         ctxStrip.querySelectorAll('[data-open-ws]').forEach(btn => {
           btn.addEventListener('click', e => {
             e.stopPropagation();
             if (cb?.onOpenWorkspace) {
               cb.onOpenWorkspace({
                 session: btn.dataset.sess || '',
+                source: btn.dataset.source || '',
                 cwd: btn.dataset.cwd || '',
                 project: btn.dataset.proj || '',
                 branch: btn.dataset.branch || ''
@@ -294,11 +389,15 @@
     const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     const setHtml = (id, v) => { const el = document.getElementById(id); if (el) el.innerHTML = v; };
     if (!rep || !rep.kpis) {
-      ['kpiTokens', 'kpiCost', 'kpiRequests', 'kpiCacheRate'].forEach(id => setText(id, '—'));
+      const skel = S.state.loadState === 'loading' || S.state.isSwitching;
+      ['kpiTokens', 'kpiCost', 'kpiRequests', 'kpiCacheRate'].forEach(id =>
+        setHtml(id, skel ? '<span class="skel-val"></span><span class="skel-sub"></span>' : '—'));
       ['kpiTokDelta', 'kpiCostDelta', 'kpiReqDelta', 'kpiCacheDelta', 'kpiUnpricedWrap'].forEach(id => setHtml(id, ''));
-      setText('kpiInOut', S.t('loading'));
+      setText('kpiInOut', '');
       setText('kpiSaved', '');
       setText('kpiAvgDayCost', '');
+      const avgEl = document.getElementById('kpiAvgDayCost');
+      if (avgEl) avgEl.style.display = '';
       setText('kpiAvgTokReq', '');
       setText('kpiCacheSub', '');
       return;
@@ -323,13 +422,24 @@
     };
 
     setHtml('kpiTokens', fmtHeroHtml(totalStr));
-    setHtml('kpiTokDelta', dl ? S.fmtDeltaBadge(dl.tokensPct, false, false) : '');
-    setText('kpiInOut', zh ? `入 ${S.fmtCompactTok(k.totalIn)} / 出 ${S.fmtCompactTok(k.totalOut)}` : `In ${S.fmtCompactTok(k.totalIn)} / Out ${S.fmtCompactTok(k.totalOut)}`);
+    setHtml('kpiTokDelta', dl ? S.fmtDeltaBadge(dl.tokensPct, false, 'neutral') : '');
+    const inOutBase = zh
+      ? `入 ${S.fmtCompactTok(k.totalIn)} / 出 ${S.fmtCompactTok(k.totalOut)}`
+      : `In ${S.fmtCompactTok(k.totalIn)} / Out ${S.fmtCompactTok(k.totalOut)}`;
+    const hasCacheRead = !S.state.noCache && Number(k.totalCR || 0) > 0;
+    setText('kpiInOut', inOutBase + (hasCacheRead ? (zh ? ` · 缓读 ${S.fmtCompactTok(k.totalCR)}` : ` · CR ${S.fmtCompactTok(k.totalCR)}`) : ''));
+    const inOutEl = document.getElementById('kpiInOut');
+    if (inOutEl) inOutEl.title = zh
+      ? `入 ${S.fmtCompactTok(k.totalIn)} / 出 ${S.fmtCompactTok(k.totalOut)} / 缓读 ${S.fmtCompactTok(k.totalCR)} / 缓写 ${S.fmtCompactTok(k.totalCW)}`
+      : `In ${S.fmtCompactTok(k.totalIn)} / Out ${S.fmtCompactTok(k.totalOut)} / CR ${S.fmtCompactTok(k.totalCR)} / CW ${S.fmtCompactTok(k.totalCW)}`;
 
     setHtml('kpiCost', fmtHeroHtml(S.fmtMoney(k.totalUsd)));
     setHtml('kpiCostDelta', dl ? S.fmtDeltaBadge(dl.usdPct, false, false) : '');
     setText('kpiSaved', (zh ? '省 ' : 'Saved ') + S.fmtMoney(k.savedUsd));
-    setText('kpiAvgDayCost', (zh ? '· 日均 ' : '· /d ') + S.fmtMoney(avgDayCost));
+    const hideAvgDay = rangeDays <= 1 || S.state.range === 'today' || S.state.range === 'yesterday';
+    const avgEl = document.getElementById('kpiAvgDayCost');
+    if (avgEl) avgEl.style.display = hideAvgDay ? 'none' : '';
+    setText('kpiAvgDayCost', hideAvgDay ? '' : ((zh ? '· 日均 ' : '· /d ') + S.fmtMoney(avgDayCost)));
     if (Number(k.unpricedCount || 0) > 0) {
       const firstUnp = (k.unpricedModels && k.unpricedModels[0]) || '';
       setHtml('kpiUnpricedWrap', `<button type="button" class="unpriced-btn" id="btnFixUnpriced">${k.unpricedCount} ${zh ? '未定价' : 'unpriced'}</button>`);
@@ -342,7 +452,7 @@
     }
 
     setHtml('kpiRequests', fmtHeroHtml(reqs.toLocaleString()));
-    setHtml('kpiReqDelta', dl ? S.fmtDeltaBadge(dl.requestsPct, false, false) : '');
+    setHtml('kpiReqDelta', dl ? S.fmtDeltaBadge(dl.requestsPct, false, 'neutral') : '');
     setText('kpiAvgTokReq', (zh ? `均 ${S.fmtCompactTok(avgTokReq)}/次` : `${S.fmtCompactTok(avgTokReq)}/req`) + (errCnt > 0 ? (zh ? ` · ${errCnt}失败` : ` · ${errCnt} err`) : ''));
 
     setHtml('kpiCacheRate', S.state.noCache ? (zh ? '已排除' : 'Off') : fmtHeroHtml(`${k.cacheHitRate}%`));
@@ -360,23 +470,26 @@
     const k = rep?.kpis;
     if (!k) { track.innerHTML = ''; leg.innerHTML = ''; if (totalEl) totalEl.textContent = ''; return; }
     const zh = S.state.lang === 'zh';
-    const isDark = document.documentElement.classList.contains('dark');
     const tIn = k.totalIn || 0, tCw = k.totalCW || 0, tCr = k.totalCR || 0, tOut = k.totalOut || 0;
     const sum = Math.max(1, tIn + tCw + tCr + tOut);
     if (totalEl) totalEl.textContent = S.fmtCompactTok(k.totalTokens || sum);
+    // Token 构成语义色独立成组，跟主题 CSS 变量走，不复用模型序列 hex
     const items = [
-      { label: zh ? '输入' : 'Input', val: tIn, color: isDark ? '#38BDF8' : '#0284C7' },
-      { label: zh ? '缓存写' : 'Cache W', val: tCw, color: isDark ? '#FBBF24' : '#D97706' },
-      { label: zh ? '缓存读' : 'Cache R', val: tCr, color: isDark ? '#34D399' : '#059669' },
-      { label: zh ? '输出' : 'Output', val: tOut, color: isDark ? '#A78BFA' : '#7C3AED' }
+      { label: zh ? '输入' : 'Input', val: tIn, color: 'var(--mon-fresh)' },
+      { label: zh ? '缓存写' : 'Cache W', val: tCw, color: 'var(--mon-write)' },
+      { label: zh ? '缓存读' : 'Cache R', val: tCr, color: 'var(--mon-read)' },
+      { label: zh ? '输出' : 'Output', val: tOut, color: 'var(--mon-out)' }
     ];
     track.innerHTML = items.map(it => {
-      const pct = (it.val / sum) * 100;
-      return pct > 0.2 ? `<div class="comp-seg" style="width:${pct.toFixed(2)}%;background:${it.color}" title="${it.label}: ${S.fmtCompactTok(it.val)} (${pct.toFixed(1)}%)"></div>` : '';
+      const rawPct = (it.val / sum) * 100;
+      return it.val > 0
+        ? `<div class="comp-seg" style="width:${Math.max(rawPct, 0.4).toFixed(2)}%;background:${it.color}" title="${it.label}: ${S.fmtCompactTok(it.val)} (${rawPct.toFixed(1)}%)"></div>`
+        : '';
     }).join('');
     leg.innerHTML = items.map(it => {
-      const pct = Math.round((it.val / sum) * 100);
-      return `<div class="comp-item"><span class="comp-item-l"><i class="dot-sm" style="background:${it.color}"></i>${it.label}</span><span class="mono">${S.fmtCompactTok(it.val)} <span class="muted">${pct}%</span></span></div>`;
+      const rawPct = (it.val / sum) * 100;
+      const pctTxt = it.val > 0 && rawPct < 1 ? '<1%' : `${Math.round(rawPct)}%`;
+      return `<div class="comp-item"><span class="comp-item-l"><i class="dot-sm" style="background:${it.color}"></i>${it.label}</span><span class="mono">${S.fmtCompactTok(it.val)} <span class="muted">${pctTxt}</span></span></div>`;
     }).join('');
   }
 
@@ -392,12 +505,19 @@
     }
     const totalTok = raw.reduce((s, x) => s + (x.tokens || 0), 0) || 1;
     const maxTok = Math.max(...raw.map(x => x.tokens || 0), 1);
+    const rows = raw.slice(0, 15);
+    const colorKeys = rows.map(x => st.rankMode === 'session' ? (x.sessionId || x.name || 'session') : (x.name || 'unknown'));
+    const seriesColors = IC.assignSeriesColors(st.rankMode, colorKeys);
+    const trendMap = st.rankMode === st.chartGroup && st.trendColorMap?.group === st.rankMode
+      ? (st.trendColorMap.colors || {})
+      : null;
 
     list.innerHTML = '';
-    raw.slice(0, 15).forEach((x, idx) => {
+    rows.forEach((x, idx) => {
       const iconKind = st.rankMode === 'session' ? 'source' : st.rankMode;
       const iconKey = st.rankMode === 'session' ? (x.source || x.name) : x.name;
       const bm = IC.getBrandMeta(iconKind, iconKey, idx);
+      const rowColor = (trendMap && trendMap[x.name]) || seriesColors[idx];
       const displayName = st.rankMode === 'source' && IC.SRC_LABELS[x.name]
         ? (zh ? IC.SRC_LABELS[x.name].zh : IC.SRC_LABELS[x.name].en)
         : (x.name || 'unknown');
@@ -417,10 +537,10 @@
 
       const row = document.createElement('div');
       row.className = `rank-row${isSelected ? ' is-selected' : ''}`;
-      row.innerHTML = `<span class="rank-icon" style="--rc:${bm.color}">${bm.svg}</span>
+      row.innerHTML = `<span class="rank-icon" style="--rc:${rowColor}">${bm.svg}</span>
         <div class="rank-info">
           <div class="rank-name"><span class="rank-name-txt">${S.escHtml(displayName)}</span>${branchHtml}</div>
-          <div class="rank-bar-wrap"><div class="rank-bar" style="width:${share}%;background:${bm.color}"></div></div>
+          <div class="rank-bar-wrap"><div class="rank-bar" style="width:${share}%;background:${rowColor}"></div></div>
           <div class="rank-sub mono"><span>${S.escHtml(subLeft)}</span><span>${S.fmtCompactTok(x.tokens || 0)}</span></div>
         </div>
         <div class="rank-metrics mono">
@@ -460,8 +580,8 @@
     renderCtxAndBudgetStrips(rep, cb);
     const emptyHost = document.getElementById('overviewEmptyHost');
     if (emptyHost) {
-      if (!rep && st.loadState === 'loading') {
-        emptyHost.innerHTML = buildSkeletonHtml();
+      if (!rep && (st.loadState === 'loading' || st.isSwitching)) {
+        emptyHost.innerHTML = '';
       } else if (rep && (!rep.kpis || rep.kpis.requests === 0)) {
         emptyHost.innerHTML = `<div class="card empty-card">
           <div class="empty-title">${zh ? '当前筛选范围暂无用量记录' : 'No usage records in this range'}</div>
@@ -473,7 +593,7 @@
         emptyHost.innerHTML = '';
       }
     }
-    renderKPIs(rep, cb);
+    renderKPIs(st.isSwitching ? null : rep, cb);
     renderCompBar(rep);
     CH.renderTrendChart(rep, () => renderOverview(cb));
     renderRankings(rep, cb);
@@ -502,8 +622,19 @@
     const isCompact = Boolean(st.monCompact);
     const ctxPct = Math.max(0, Math.min(100, Number(t.contextPct) || 0));
     const ctxColor = ctxPct >= 85 ? 'var(--danger)' : ctxPct >= 70 ? 'var(--warn)' : 'var(--ok)';
-    const sessOpts = `<option value="all"${st.monitor.sessionId === 'all' ? ' selected' : ''}>${zh ? '全部活跃会话' : 'All sessions'}</option>` +
-      (snap.sessions || []).map(s => `<option value="${S.escHtml(s.sessionId)}"${st.monitor.sessionId === s.sessionId ? ' selected' : ''}>${S.escHtml(s.project)}</option>`).join('');
+    const sessOpts = monSessionOptions(snap);
+    const eff = effectiveMonSession(snap);
+    const herdrTurns = st.monitor.herdrTurns;
+    const herdrLatest = eff?.kind === 'herdr' ? `<div class="card mon-herdr-latest">
+      <div class="chd" style="margin-bottom:6px">
+        <b class="sec-title">${zh ? '最近一轮用量（Alma 同款 9 项）' : 'Latest Turn Usage (Alma 9 metrics)'}</b>
+        <span class="grow"></span>
+        <button type="button" class="btn btn-sm" id="btnHerdrAllTurns">${zh ? `查看全部 ${herdrTurns?.turns?.length || 0} 轮 →` : `View all ${herdrTurns?.turns?.length || 0} turns →`}</button>
+      </div>
+      ${herdrTurns?.turns?.[0]
+        ? `<div class="herdr-turn-line mono muted" style="margin-bottom:6px">${S.escHtml(herdrTurns.turns[0].title || '')} · ${fmtHerdrDur(herdrTurns.turns[0].durationMs)} · ${fmtHerdrSpeed(herdrTurns.turns[0].avgTokPerSec)}</div>${buildHerdrUsageCardHtml(herdrTurns.turns[0], zh)}`
+        : `<div class="muted" style="font-size:11px">${st.monitor.herdrTurnsLoading ? (zh ? '正在解析本地会话日志…' : 'Parsing local transcript…') : (zh ? '暂无逐轮用量记录' : 'No per-turn usage yet')}</div>`}
+    </div>` : '';
 
     const compactFooter = isCompact
       ? `<div class="mon-compact-footer mono muted">${zh ? '命中' : 'Hit'} ${t.cacheHitRate || 0}% · ${zh ? '上下文' : 'Ctx'} ${ctxPct}% · ${S.fmtMonTok(t.total)} · ${snap.activeAgentCount || 0} ${zh ? '代理' : 'ag'}</div>`
@@ -531,12 +662,13 @@
           <div class="mon-inspect" id="monInspectBar"></div>
           ${compactFooter}
         </div>
+        ${herdrLatest}
 
         <div class="card mon-detail-card">
           <div class="chd" style="margin-bottom:6px">
             <b class="sec-title">${zh ? '实时 Token 构成' : 'Live Token Breakdown'}</b>
             <span class="grow"></span>
-            <span class="muted mono" style="font-size:10px">${zh ? '45s 自动续租' : '45s auto-renew'}</span>
+            <span class="muted mono" style="font-size:10.5px">${zh ? '45s 自动续租' : '45s auto-renew'}</span>
           </div>
           <dl class="mon-kv-grid">
             <div class="mon-kv-row"><dt><i class="dot-sm" style="background:var(--mon-fresh)"></i>${zh ? '新输入' : 'Fresh In'}</dt><dd class="mono">${S.fmtMonTok(t.inFresh)}</dd></div>
@@ -555,9 +687,11 @@
 
       <div class="mon-col-side">
         <div class="card mon-detail-card">
-          <div class="chd" style="margin-bottom:6px"><b class="sec-title">${zh ? '代理归因' : 'Agents'}</b><span class="grow"></span><span class="muted mono" style="font-size:10px">${(snap.agents || []).length}</span></div>
+          <div class="chd" style="margin-bottom:6px"><b class="sec-title">${zh ? '代理归因' : 'Agents'}</b><span class="grow"></span><span class="muted mono" style="font-size:10.5px">${(snap.agents || []).length}</span></div>
           <div class="mon-agent-list">${(snap.agents || []).map(a => {
-            const col = MON_AGENT_COLORS[a.agentId] || 'var(--accent)';
+            const col = MON_AGENT_KEYS.has(a.agentId)
+              ? IC.getBrandMeta('source', a.agentId).color
+              : 'var(--accent)';
             const hi = st.monitor.highlightAgent === a.agentId;
             const dim = st.monitor.highlightAgent && !hi;
             return `<div class="mon-agent-row${hi ? ' highlighted' : ''}${dim ? ' is-dim' : ''}" data-aid="${S.escHtml(a.agentId)}" style="--ag:${col}">
@@ -572,13 +706,13 @@
         </div>
 
         <div class="card mon-detail-card">
-          <div class="chd" style="margin-bottom:4px"><b class="sec-title">${zh ? '工作区会话' : 'Sessions'}</b><span class="grow"></span><span class="muted mono" style="font-size:10px">${(snap.sessions || []).length}</span></div>
+          <div class="chd" style="margin-bottom:4px"><b class="sec-title">${zh ? '工作区会话' : 'Sessions'}</b><span class="grow"></span><span class="muted mono" style="font-size:10.5px">${(snap.sessions || []).length}</span></div>
           <table class="mon-sess-table">
             <thead><tr><th>${zh ? '会话' : 'Session'}</th><th class="is-num">tok/s</th><th class="is-num col-sec">Tokens</th><th class="is-num">Ctx</th></tr></thead>
             <tbody>${(snap.sessions || []).map(s => {
               const act = s.sessionId === st.monitor.sessionId;
               return `<tr data-sid="${S.escHtml(s.sessionId)}" class="${act ? 'active-sess' : ''}">
-                <td><div class="sess-name-cell"><i class="live-dot${s.status === 'live' ? '' : ' is-demo'}"></i><span class="sess-name-txt" title="${S.escHtml(s.project)}">${S.escHtml(s.project)}</span></div></td>
+                <td><div class="sess-name-cell"><i class="live-dot${s.status === 'live' ? '' : ' is-demo'}"></i>${monKindBadge(s.kind)}<span class="sess-name-txt" title="${S.escHtml(s.label || s.project)}">${S.escHtml(s.label || s.project)}</span></div></td>
                 <td class="is-num mono">${s.tokPerSec || 0}</td>
                 <td class="is-num mono col-sec">${S.fmtMonTok(s.totalTokens)}</td>
                 <td class="is-num mono">${s.contextPct || 0}%</td>
@@ -591,6 +725,7 @@
 
     root.querySelector('#monSessionSel')?.addEventListener('change', e => cb.onSelectMonSession(e.target.value));
     root.querySelector('#monCopyMdBtn')?.addEventListener('click', () => cb.onCopyMonitorMd(snap));
+    root.querySelector('#btnHerdrAllTurns')?.addEventListener('click', () => cb.onOpenHerdrTurns?.());
     const heroToggle = root.querySelector('#monHeroToggle');
     const toggleCompact = () => {
       st.monCompact = !st.monCompact;
@@ -622,14 +757,85 @@
     return tags;
   }
 
+  function renderHerdrTurnsList(st, cb) {
+    const zh = st.lang === 'zh';
+    const data = st.monitor.herdrTurns;
+    const turns = data?.turns || [];
+    const totals = data?.totals || {};
+    const expanded = st.monitor.herdrExpanded || new Set();
+    if (st.monitor.herdrTurnsLoading && !turns.length) {
+      return `<div class="card empty-card"><div class="empty-title">${zh ? '正在解析 herdr 本地会话日志…' : 'Parsing herdr local transcript…'}</div></div>`;
+    }
+    if (!turns.length) {
+      return `<div class="card empty-card"><div class="empty-title">${zh ? '该 herdr 会话暂无逐轮用量' : 'No per-turn usage for this herdr session'}</div></div>`;
+    }
+    const cards = turns.map((t, i) => {
+      const open = expanded.has(t.id) || (i === 0 && expanded.size === 0);
+      return `<div class="card herdr-turn-card${open ? ' is-open' : ''}">
+        <div class="herdr-turn-hd is-clickable" data-toggle-tid="${S.escHtml(t.id)}" role="button" tabindex="0" aria-expanded="${open ? 'true' : 'false'}">
+          <div class="herdr-turn-hd-main">
+            <div class="herdr-turn-title">${S.escHtml(t.title || `Turn ${turns.length - i}`)}</div>
+            <div class="herdr-turn-line mono muted">
+              <span>${new Date(t.ts || Date.now()).toLocaleString(zh ? 'zh-CN' : 'en-US')}</span>
+              <span>·</span><span>${fmtHerdrDur(t.durationMs)}</span>
+              <span>·</span><span>${fmtHerdrSpeed(t.avgTokPerSec)}</span>
+              <span>·</span><span>${fmtHerdrTok(t.totalTokens)} tok</span>
+            </div>
+          </div>
+          ${IC.UI_SVG.chevron}
+        </div>
+        ${open ? buildHerdrUsageCardHtml(t, zh) : ''}
+      </div>`;
+    }).join('');
+    return `<div class="card herdr-totals-card">
+      <div class="chd" style="margin-bottom:4px"><b class="sec-title">${zh ? '逐轮用量合计' : 'Per-turn Usage Totals'}</b><span class="grow"></span><span class="muted mono">${totals.turns || turns.length} ${zh ? '轮' : 'turns'}</span></div>
+      <div class="herdr-totals-line mono muted">${zh ? '总 Token' : 'Total'} ${fmtHerdrTok(totals.totalTokens)} · ${zh ? '输入' : 'In'} ${fmtHerdrTok(totals.totalInputTokens)} · ${zh ? '输出' : 'Out'} ${fmtHerdrTok(totals.outputTokens)} · ${zh ? '命中率' : 'Hit'} ${totals.cacheHitRate || 0}% · ${fmtHerdrDur(totals.durationMs)} · ${S.escHtml(totals.unpriced ? (zh ? '未定价' : 'unpriced') : S.fmtMoney(totals.usd))}</div>
+    </div>${cards}`;
+  }
+
+  function renderMonSessionBar(snap, st, cb) {
+    const zh = st.lang === 'zh';
+    const eff = effectiveMonSession(snap);
+    const rawMode = Boolean(st.monitor.monRawMode);
+    const modeSeg = eff?.kind === 'herdr'
+      ? `<div class="seg-sm" id="herdrModeSeg">
+          <button type="button" data-raw="0"${!rawMode ? ' class="active"' : ''}>${zh ? '逐轮用量' : 'Per-turn'}</button>
+          <button type="button" data-raw="1"${rawMode ? ' class="active"' : ''}>${zh ? '原始请求' : 'Raw'}</button>
+        </div>`
+      : '';
+    return `<div class="card herdr-turns-bar">
+      ${eff ? monKindBadge(eff.kind) : ''}
+      <b class="sec-title">${S.escHtml(eff ? (eff.label || eff.sessionId) : (zh ? '全部活跃会话' : 'All sessions'))}</b>
+      <select id="monReqSessionSel" class="ref-sel" style="max-width:210px">${monSessionOptions(snap)}</select>
+      <span class="grow"></span>
+      ${modeSeg}
+    </div>`;
+  }
+
   function renderMonitorRequests(cb) {
     const rep = getEffectiveReport();
+    const snap = getEffectiveSnapshot();
     const st = S.state;
     const zh = st.lang === 'zh';
     const root = document.getElementById('monReqPane');
     if (!root) return;
     if (!rep && st.loadState === 'loading') {
       root.innerHTML = buildSkeletonHtml();
+      return;
+    }
+    const eff = effectiveMonSession(snap);
+    const showHerdr = eff?.kind === 'herdr' && !st.monitor.monRawMode;
+    const sessionBar = renderMonSessionBar(snap, st, cb);
+    if (showHerdr) {
+      root.innerHTML = sessionBar + renderHerdrTurnsList(st, cb);
+      root.querySelector('#monReqSessionSel')?.addEventListener('change', e => cb.onSelectMonSession(e.target.value));
+      root.querySelectorAll('#herdrModeSeg button').forEach(btn => {
+        btn.addEventListener('click', () => cb.onSetHerdrRawMode(btn.dataset.raw === '1'));
+      });
+      root.querySelectorAll('[data-toggle-tid]').forEach(el => {
+        el.addEventListener('click', () => cb.onToggleHerdrTurn(el.dataset.toggleTid));
+        el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cb.onToggleHerdrTurn(el.dataset.toggleTid); } });
+      });
       return;
     }
 
@@ -645,7 +851,9 @@
       const cacheWriteTokens = Number(r.cacheWriteTokens || 0);
       const cacheReadTokens = Number(r.cacheReadTokens || 0);
       const total = inputTokens + outputTokens + cacheWriteTokens + cacheReadTokens;
-      const ctxK = Math.round((inputTokens + cacheReadTokens + cacheWriteTokens) / 1000);
+      const cumulativeTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
+      const contextTokens = Number(r.contextTokens || 0);
+      const ctxK = Math.round((contextTokens > 0 ? contextTokens : cumulativeTokens) / 1000);
       const hitDen = inputTokens + cacheReadTokens;
       const hit = hitDen > 0 ? Math.round((cacheReadTokens / hitDen) * 100) : 0;
       const row = {
@@ -667,6 +875,8 @@
         ttftMs: Number(r.ttftMs || 0),
         total,
         speed: Number(r.speed || 0),
+        contextTokens,
+        cumulativeTokens,
         ctxK,
         hit,
         usd: Number(r.usd || 0),
@@ -738,7 +948,7 @@
     </div>`;
 
     const reqStatus = st.reqStatus || 'all';
-    root.innerHTML = `<div class="card">
+    root.innerHTML = sessionBar + `<div class="card">
       <div class="req-toolbar" style="margin-bottom:8px">
         <input type="text" class="search-inp" id="reqSearchInp" value="${S.escHtml(st.search)}" placeholder="${S.escHtml(S.t('searchPlaceholder'))}">
         <select class="ref-sel" id="reqStatusSel" title="${zh ? '状态筛选' : 'Filter status'}">
@@ -779,6 +989,7 @@
       <div class="req-count-bar req-count-foot muted mono">${S.escHtml(countLabel)}</div>
     </div>`;
 
+    root.querySelector('#monReqSessionSel')?.addEventListener('change', e => cb.onSelectMonSession(e.target.value));
     const sInp = root.querySelector('#reqSearchInp');
     sInp?.addEventListener('input', e => {
       st.search = e.target.value;
@@ -838,13 +1049,14 @@
     const zh = st.lang === 'zh';
     const lb = st.liveBreakdown;
 
+    // 抽屉桶与项目下钻均从统一 8 色板取色，明暗主题自适应
     const bucketsRaw = lb?.buckets ? [
-      { label: zh ? '工具输出' : 'Tool Results', cost: Number(lb.buckets.toolResults || 0), color: '#7CA6E8' },
-      { label: zh ? '历史回复与上下文' : 'Earlier Replies', cost: Number(lb.buckets.earlierReplies || 0), color: '#B59EE0' },
-      { label: zh ? '会话启动 (System)' : 'Session Start', cost: Number(lb.buckets.sessionStart || 0), color: '#7ED0B0' },
-      { label: zh ? '模型输出' : 'Model Output', cost: Number(lb.buckets.output || 0), color: '#F2B284' },
-      { label: zh ? '缓存重建' : 'Cache Rebuilds', cost: Number(lb.buckets.cacheRebuilds || 0), color: '#EC9FB3' },
-      { label: zh ? '用户消息 & 压缩' : 'Messages & Compact', cost: Number(lb.buckets.userAndCompact || 0), color: '#64748B' }
+      { label: zh ? '工具输出' : 'Tool Results', cost: Number(lb.buckets.toolResults || 0), color: IC.paletteColor(3) },
+      { label: zh ? '历史回复与上下文' : 'Earlier Replies', cost: Number(lb.buckets.earlierReplies || 0), color: IC.paletteColor(0) },
+      { label: zh ? '会话启动 (System)' : 'Session Start', cost: Number(lb.buckets.sessionStart || 0), color: IC.paletteColor(1) },
+      { label: zh ? '模型输出' : 'Model Output', cost: Number(lb.buckets.output || 0), color: IC.paletteColor(2) },
+      { label: zh ? '缓存重建' : 'Cache Rebuilds', cost: Number(lb.buckets.cacheRebuilds || 0), color: IC.paletteColor(5) },
+      { label: zh ? '用户消息 & 压缩' : 'Messages & Compact', cost: Number(lb.buckets.userAndCompact || 0), color: IC.paletteColor(7) }
     ] : [];
     const bSum = bucketsRaw.reduce((a, x) => a + x.cost, 0) || 1;
 
@@ -855,14 +1067,14 @@
         id: p.name, name: p.name, cost: Number(p.usd || 0),
         hasChild: Array.isArray(p.children) && p.children.length > 0,
         sub: p.children?.length ? `${p.children.length} ${zh ? '个子项' : 'items'}` : (zh ? '项目' : 'Project'),
-        color: ['#7CA6E8', '#B59EE0', '#7ED0B0', '#F2B284', '#EC9FB3'][i % 5]
+        color: IC.paletteColor([3, 0, 1, 2, 4][i % 5])
       }));
     } else {
       const found = projects.find(p => p.name === st.drillPath[0]);
       drillItems = (found?.children || []).map((c, i) => ({
         id: c.name, name: c.name, cost: Number(c.usd || 0), hasChild: false,
         sub: zh ? '模型消耗明细' : 'Model spend',
-        color: ['#7CA6E8', '#B59EE0', '#7ED0B0', '#F2B284', '#EC9FB3'][i % 5]
+        color: IC.paletteColor([3, 0, 1, 2, 4][i % 5])
       }));
     }
 
@@ -899,7 +1111,7 @@
           return `<div class="pattern-card">
             <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><strong style="font-size:11.5px">${S.escHtml(title)}</strong><span class="pattern-cost mono">${S.fmtMoney(cost)}</span></div>
             <div class="muted" style="font-size:11px">${S.escHtml(detail)}</div>
-            <div style="display:flex;justify-content:space-between;align-items:center"><span class="mono muted" style="font-size:10px">Est. ${S.escHtml(p.estTokens || p.est || '~2k')} tok</span><button type="button" class="btn btn-sm" data-pidx="${idx}">${S.t('explainBtn')}</button></div>
+            <div style="display:flex;justify-content:space-between;align-items:center"><span class="mono muted" style="font-size:10.5px">Est. ${S.escHtml(p.estTokens || p.est || '~2k')} tok</span><button type="button" class="btn btn-sm" data-pidx="${idx}">${S.t('explainBtn')}</button></div>
           </div>`;
         }).join('') || `<div style="font-size:11.5px;color:var(--ok);font-weight:600">✓ ${zh ? '当前范围未检测到异常高耗模式' : 'No anomalous spend patterns detected'}</div>`}</div>
       </div>`;
@@ -932,6 +1144,7 @@
     if (!body) return;
     const st = S.state;
     const zh = st.lang === 'zh';
+    const fs = [0.9, 1, 1.1].includes(Number(st.fontScale)) ? Number(st.fontScale) : 1;
     const isDark = document.documentElement.classList.contains('dark');
     const sources = st.sources.length ? st.sources : [
       { id: 'alma', name: 'Alma', path: '~/Library/Application Support/Alma/chat_threads.db', files: 0, turns: 0, enabled: true },
@@ -992,6 +1205,14 @@
           <span class="muted" style="font-size:10.5px">${zh ? '自动跟随 Alma 宿主主题' : 'Follows Alma host theme'}</span>
         </div>
         <div class="set-row">
+          <label>${zh ? '面板字号' : 'Font size'}</label>
+          <div class="seg-sm font-seg" id="setFontScaleTabs">
+            <button type="button" data-fs="0.9" class="${fs === 0.9 ? 'active' : ''}">A-</button>
+            <button type="button" data-fs="1" class="${fs === 1 ? 'active' : ''}">A</button>
+            <button type="button" data-fs="1.1" class="${fs === 1.1 ? 'active' : ''}">A+</button>
+          </div>
+        </div>
+        <div class="set-row">
           <label>${zh ? '界面语言' : 'Language'}</label>
           <div class="seg-sm">
             <button type="button" data-lang="zh" class="${zh ? 'active' : ''}">中文</button>
@@ -1032,7 +1253,7 @@
         <div class="set-group-title">${zh ? '3. 数据源与目录' : '3. Sources & Folders'}</div>
         <div>${sources.map(s => `<div class="source-row">
           <div class="source-meta">
-            <div class="source-name">${S.escHtml(s.name)} <span class="mono muted" style="font-weight:400;font-size:10px">${s.files || 0}f · ${s.turns || 0}t</span></div>
+            <div class="source-name">${S.escHtml(s.name)} <span class="mono muted" style="font-weight:400;font-size:10.5px">${s.files || 0}f · ${s.turns || 0}t</span></div>
             <div class="source-path mono">${S.escHtml(s.path || '')}</div>
           </div>
           <button type="button" class="switch-btn ${s.enabled ? 'on' : ''}" data-src-id="${S.escHtml(s.id)}"></button>
@@ -1081,11 +1302,18 @@
           ${themeGridHtml}
         </div>
         <div class="ink-credit">${zh ? '折纸玻璃主题 Origami Glass by AiurArtanis（MIT 许可）' : 'Origami Glass by AiurArtanis (MIT)'}</div>
-        <div class="muted" style="font-size:10px;line-height:1.45;margin-top:4px">
+        <div class="muted" style="font-size:10.5px;line-height:1.45;margin-top:4px">
           ${zh ? '提示：更多低频路径（如自定义 DB / CLI 目录）可在 Alma 原生「设置 → 插件 → OhMyAlma」中配置。' : 'More paths can be configured in Alma Settings → Plugins → OhMyAlma.'}
         </div>
       </div>`;
 
+    body.querySelectorAll('#setFontScaleTabs button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        st.fontScale = Number(btn.dataset.fs) || 1;
+        S.saveUiState();
+        cb.onThemeOrLangChange();
+      });
+    });
     body.querySelectorAll('button[data-lang]').forEach(btn => {
       btn.addEventListener('click', () => {
         st.lang = btn.dataset.lang;
@@ -1168,6 +1396,226 @@
     body.querySelector('#btnSyncPrice')?.addEventListener('click', () => cb.onOpenPriceSync());
   }
 
+  function fmtGreenModel(model) {
+    const s = String(model || '');
+    if (!s) return '<span class="green-bot-prov">—</span>';
+    const idx = s.indexOf(':');
+    if (idx < 0) return S.escHtml(s);
+    return `<span class="green-bot-prov">${S.escHtml(s.slice(0, idx + 1))}</span>${S.escHtml(s.slice(idx + 1))}`;
+  }
+
+  const WD_STATE_META = {
+    on: { badgeCls: 'is-on', dotCls: 'is-on', labelKey: 'wdStateOn' },
+    running: { badgeCls: 'is-running', dotCls: 'is-running', labelKey: 'wdStateRunning' },
+    paused: { badgeCls: 'is-paused', dotCls: 'is-paused', labelKey: 'wdStatePaused' },
+    disabled: { badgeCls: 'is-disabled', dotCls: 'is-disabled', labelKey: 'wdStateDisabled' },
+    missing: { badgeCls: 'is-missing', dotCls: 'is-off', labelKey: 'wdStateMissing' },
+    error: { badgeCls: 'is-error', dotCls: 'is-error', labelKey: 'wdStateError' }
+  };
+
+  function wdStateKey(d) {
+    if (!d || typeof d !== 'object') return '';
+    if (typeof d.state === 'string' && WD_STATE_META[d.state]) return d.state;
+    if (d.installed === undefined && d.enabled === undefined && !d.paused && !d.running && !d.lastError) return '';
+    if (d.installed === false) return 'missing';
+    if (d.enabled === false) return 'disabled';
+    if (d.lastError || (typeof d.lastExitCode === 'number' && d.lastExitCode !== 0)) return 'error';
+    if (d.paused) return 'paused';
+    if (d.running) return 'running';
+    return 'on';
+  }
+
+  function fmtWdTime(v) {
+    if (v == null || v === '') return '—';
+    const d = typeof v === 'number' ? new Date(v < 1e12 ? v * 1000 : v) : new Date(String(v));
+    if (!Number.isFinite(d.getTime())) return String(v);
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function fmtWdDuration(ms) {
+    if (ms == null || ms === '' || !Number.isFinite(Number(ms))) return '—';
+    const v = Number(ms);
+    if (v < 1000) return `${Math.round(v)}ms`;
+    if (v < 60_000) return `${(v / 1000).toFixed(1)}s`;
+    return `${Math.floor(v / 60_000)}m${Math.round((v % 60_000) / 1000)}s`;
+  }
+
+  function fmtWdNum(v) {
+    return v == null || v === '' ? '—' : String(v);
+  }
+
+  function renderWatchdogCard(wd) {
+    const w = wd || { loading: false, busy: false, acting: false, error: '', data: null };
+    const d = w.data && typeof w.data === 'object' ? w.data : null;
+    const key = wdStateKey(d);
+    const meta = key ? WD_STATE_META[key] : null;
+    const badgeCls = meta ? ` ${meta.badgeCls}` : '';
+    const dotCls = meta ? meta.dotCls : 'is-off';
+    const badgeText = meta ? S.t(meta.labelKey) : S.t(w.loading ? 'loading' : 'noData');
+    const isMissing = key === 'missing';
+    const isOn = Boolean(d) && !isMissing && key !== 'disabled' && d.enabled !== false;
+    const busy = Boolean(w.busy) || Boolean(w.acting);
+    const runDisabled = !d || isMissing || key === 'disabled' || busy;
+    const switchDisabled = !d || isMissing || Boolean(w.busy);
+    const errText = w.error || '';
+    const dErr = d && d.lastError ? String(d.lastError) : '';
+    const logLines = Array.isArray(d?.logLines) ? d.logLines : [];
+    const logHtml = logLines.length
+      ? logLines.map(line => {
+          const obj = typeof line === 'string' ? { time: '', text: line, level: '' } : (line || {});
+          const lv = obj.level === 'err' ? ' is-err' : obj.level === 'warn' ? ' is-warn' : obj.level === 'muted' ? ' is-muted' : '';
+          const time = obj.time ? `<span class="wd-log-time">${S.escHtml(obj.time)}</span>` : '';
+          return `<div class="wd-log-line${lv}">${time}${S.escHtml(obj.text || '')}</div>`;
+        }).join('')
+      : `<div class="wd-log-empty">${S.escHtml(S.t('wdLogEmpty'))}</div>`;
+    const hint = isMissing
+      ? `<div class="wd-log-line is-muted">${S.escHtml(S.t('wdMissingHint'))}</div>`
+      : key === 'disabled'
+        ? `<div class="wd-log-line is-muted">${S.escHtml(S.t('wdDisabledHint'))}</div>`
+        : '';
+    const errLine = (errText || dErr)
+      ? `<div class="wd-log-line is-err">${S.escHtml(S.t('wdMetaError'))}：${S.escHtml((errText || dErr).slice(0, 160))}</div>`
+      : '';
+    const launchAgentOn = Boolean(d) && d.launchAgentActive === true;
+    const launchAgentBadge = launchAgentOn
+      ? `<span class="wd-badge is-warn"><span class="wd-dot is-warn"></span>${S.escHtml(S.t('wdLaunchAgentBadge'))}</span>`
+      : '';
+    const launchAgentLine = launchAgentOn
+      ? `<div class="wd-log-line is-warn">${S.escHtml(S.t('wdLaunchAgentHint'))}</div>`
+      : '';
+    const metaHtml =
+      `<span class="wd-meta-item"><span class="wd-meta-k">${S.escHtml(S.t('wdMetaLastRun'))}</span><span class="wd-meta-v">${S.escHtml(fmtWdTime(d?.lastRunAt))}</span></span>` +
+      `<span class="wd-meta-item"><span class="wd-meta-k">${S.escHtml(S.t('wdMetaDuration'))}</span><span class="wd-meta-v">${S.escHtml(fmtWdDuration(d?.lastDurationMs))}</span></span>` +
+      `<span class="wd-meta-item"><span class="wd-meta-k">${S.escHtml(S.t('wdMetaExit'))}</span><span class="wd-meta-v">${S.escHtml(fmtWdNum(d?.lastExitCode))}</span></span>` +
+      `<span class="wd-meta-item"><span class="wd-meta-k">${S.escHtml(S.t('wdMetaCycles'))}</span><span class="wd-meta-v">${S.escHtml(fmtWdNum(d?.cycles))}</span></span>`;
+    return `<div class="card wd-card" id="wdCard">` +
+      `<div class="wd-hd">` +
+        `<div class="wd-title-wrap">` +
+          `<span class="wd-ico">${IC.UI_SVG.radar}</span>` +
+          `<h3 class="wd-title">${S.escHtml(S.t('wdTitle'))}</h3>` +
+          `<span class="wd-badge${badgeCls}"><span class="wd-dot ${dotCls}"></span>${S.escHtml(badgeText)}</span>` +
+          launchAgentBadge +
+        `</div>` +
+        `<div class="wd-actions">` +
+          `<button type="button" class="btn btn-sm wd-act-btn is-icon" id="wdConfigBtn" aria-label="${S.escHtml(S.t('wdSettingsBtn'))}" title="${S.escHtml(S.t('wdSettingsBtn'))}">${IC.UI_SVG.gear}</button>` +
+          `<button type="button" class="btn btn-sm wd-act-btn${w.acting ? ' is-busy' : ''}" id="wdRunNow"${runDisabled ? ' disabled' : ''}>${IC.UI_SVG.play}<span>${S.escHtml(w.acting ? S.t('wdRunNowBusy') : S.t('wdRunNow'))}</span></button>` +
+          `<button type="button" class="wd-switch${isOn ? ' is-on' : ''}" id="wdToggle" role="switch" aria-checked="${isOn ? 'true' : 'false'}" aria-label="${S.escHtml(S.t('wdTitle'))}"${switchDisabled ? ' disabled' : ''}></button>` +
+        `</div>` +
+      `</div>` +
+      `<div class="wd-meta">${metaHtml}</div>` +
+      errLine +
+      launchAgentLine +
+      hint +
+      `<div class="wd-log-wrap">` +
+        `<div class="wd-log-hd">` +
+          `<span class="wd-log-title">${S.escHtml(S.t('wdLogTitle'))}</span>` +
+          `<button type="button" class="wd-log-link" id="wdOpenLog">${IC.UI_SVG.external}<span>${S.escHtml(S.t('wdLogOpen'))}</span></button>` +
+        `</div>` +
+        `<div class="wd-log-box">${logHtml}</div>` +
+      `</div>` +
+    `</div>`;
+  }
+
+  function bindWatchdogEvents(el, cb, wd) {
+    const w = wd || {};
+    const d = w.data && typeof w.data === 'object' ? w.data : null;
+    const key = wdStateKey(d);
+    const isOn = Boolean(d) && key !== 'missing' && key !== 'disabled' && d.enabled !== false;
+    el.querySelector('#wdToggle')?.addEventListener('click', () => {
+      if (!cb?.onToggleWatchdog || !d || key === 'missing' || w.busy) return;
+      cb.onToggleWatchdog(!isOn);
+    });
+    el.querySelector('#wdRunNow')?.addEventListener('click', () => {
+      if (!cb?.onRunWatchdog || !d || key === 'missing' || key === 'disabled' || w.acting || w.busy) return;
+      cb.onRunWatchdog();
+    });
+    el.querySelector('#wdOpenLog')?.addEventListener('click', () => {
+      if (cb?.onOpenWatchdogLog) cb.onOpenWatchdogLog();
+    });
+    el.querySelector('#wdConfigBtn')?.addEventListener('click', () => {
+      if (cb?.onOpenWatchdogConfig) cb.onOpenWatchdogConfig();
+    });
+  }
+
+  function renderModesView(cb) {
+    const el = document.getElementById('view-modes');
+    if (!el) return;
+    const st = S.state;
+    const g = st.green || { loading: false, busy: false, error: '', data: null };
+    const wd = st.watchdog || { loading: false, busy: false, acting: false, error: '', data: null };
+    const wdHtml = renderWatchdogCard(wd);
+    if (!S.hasHostBridge()) {
+      el.innerHTML = `<div class="card green-hero-card"><div class="green-empty">${S.escHtml(S.t('greenBridgeRequired'))}</div></div>` + wdHtml;
+      return;
+    }
+    if (g.loading && !g.data) {
+      el.innerHTML = `<div class="card green-hero-card"><div class="green-stage"><span class="skel-val"></span><span class="skel-sub"></span></div></div>` + wdHtml;
+      bindWatchdogEvents(el, cb, wd);
+      return;
+    }
+    const d = g.data;
+    if (!d) {
+      el.innerHTML = `<div class="card green-hero-card"><div class="green-empty">${S.escHtml(g.error || S.t('loading'))}</div></div>` + wdHtml;
+      bindWatchdogEvents(el, cb, wd);
+      return;
+    }
+    const mode = d.mode || 'off';
+    const badgeCls = mode === 'on' ? ' is-on' : mode === 'partial' ? ' is-partial' : '';
+    const badgeText = mode === 'on' ? S.t('greenStateOn')
+      : mode === 'partial' ? `${S.t('greenStatePartial')} ${d.switchableMatched || 0}/${d.switchableTotal || 0}`
+      : S.t('greenStateOff');
+    const orbCls = `green-orb${mode === 'on' ? ' is-on' : mode === 'partial' ? ' is-partial' : ''}${g.busy ? ' is-busy' : ''}`;
+    const statusTitle = mode === 'on' ? S.t('greenStatusOn') : mode === 'partial' ? S.t('greenStatusPartial') : S.t('greenStatusOff');
+    const statusSub = mode === 'on' ? S.t('greenStatusSubOn') : mode === 'partial' ? S.t('greenStatusSubPartial') : S.t('greenStatusSubOff');
+    const notice = d.configError
+      ? `<div class="green-notice is-warn">${S.escHtml(S.t('greenConfigCorrupt'))}</div>`
+      : (g.error ? `<div class="green-notice is-err">${S.escHtml(g.error)}</div>` : '');
+    const rows = Array.isArray(d.botRows) ? d.botRows : [];
+    const botHtml = rows.map(row => {
+      const dotCls = row.matched ? 'is-on' : mode === 'partial' ? 'is-warn' : 'is-off';
+      const effort = row.actual?.effort ? `<span class="green-effort-pill">${S.escHtml(row.actual.effort)}</span>` : '';
+      return `<div class="green-bot-row">` +
+        `<div class="green-bot-id"><span class="green-dot ${dotCls}"></span>` +
+        `<span class="green-bot-name">${S.escHtml(row.name)}</span>` +
+        `<span class="green-bot-slug">@${S.escHtml(row.slug)}</span></div>` +
+        `<div class="green-bot-model-wrap"><span class="green-bot-model" title="${S.escHtml(row.actual?.model || '')}">${fmtGreenModel(row.actual?.model)}</span>${effort}</div>` +
+        `</div>`;
+    }).join('');
+
+    el.innerHTML =
+      `<div class="card green-hero-card">` +
+        `<div class="green-hero-hd"><div class="green-hero-title-wrap">` +
+          `<h3 class="green-hero-title">${S.escHtml(S.t('greenTitle'))}</h3>` +
+          `<span class="green-badge${badgeCls}">${S.escHtml(badgeText)}</span>` +
+        `</div>` +
+        `<button type="button" class="btn green-cfg-btn" id="greenConfigBtn">${IC.UI_SVG.gear}<span>${S.escHtml(S.t('greenSettingsBtn'))}</span></button></div>` +
+        `<div class="green-stage">` +
+          `<button type="button" id="greenOrb" class="${orbCls}" role="switch" aria-checked="${mode === 'on' ? 'true' : 'false'}" aria-label="${S.escHtml(S.t('greenTitle'))}"${g.busy ? ' disabled' : ''}>` +
+            `${IC.UI_SVG.power}<span class="green-orb-ring"></span>` +
+          `</button>` +
+          `<div class="green-status-wrap"><div class="green-status-title">${S.escHtml(g.busy ? S.t('greenBusy') : statusTitle)}</div>` +
+          `<div class="green-status-sub">${S.escHtml(statusSub)}</div></div>` +
+        `</div>` +
+        notice +
+      `</div>` +
+      `<div class="card green-bots-card">` +
+        `<div class="green-bots-hd"><h3 class="green-hero-title">${S.escHtml(S.t('greenBotsTitle'))}</h3>` +
+        `<span class="green-bots-count">${rows.length} ${S.escHtml(S.t('greenBotCount'))}</span></div>` +
+        (botHtml ? `<div class="green-bot-list">${botHtml}</div>` : `<div class="green-empty">${S.escHtml(S.t('noData'))}</div>`) +
+      `</div>` +
+      wdHtml;
+
+    el.querySelector('#greenOrb')?.addEventListener('click', () => {
+      if (g.busy || !cb?.onToggleGreen) return;
+      cb.onToggleGreen(mode !== 'on');
+    });
+    el.querySelector('#greenConfigBtn')?.addEventListener('click', () => {
+      if (cb?.onOpenGreenConfig) cb.onOpenGreenConfig();
+    });
+    bindWatchdogEvents(el, cb, wd);
+  }
+
   window.OMT_VIEWS = {
     getEffectiveReport,
     renderHeaderStatus,
@@ -1176,6 +1624,7 @@
     renderFilterPopover,
     renderOverview,
     renderMonitorView,
+    renderModesView,
     renderInsightsDrawer,
     renderSettingsDrawer
   };

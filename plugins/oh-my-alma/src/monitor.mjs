@@ -1,6 +1,8 @@
 // Event-time real-time throughput, area-true request bars, unified token accounting,
 // and agent/subagent attribution engine (inspired by ccyet/orca-token-monitor).
 
+import { singleTurnContextTokens } from './context-water.mjs';
+
 const AGENT_LABELS = {
   alma: 'Alma',
   claude: 'Claude Code',
@@ -49,8 +51,15 @@ export function computeWindowTokPerSec(records, windowEnd, windowMs = WINDOW_MS)
 
 export function buildMonitorSnapshot(records, options = {}) {
   const now = options.now ?? Date.now();
-  const selectedSession = options.sessionId || 'all';
   const maxBars = options.maxBars || 32;
+  const herdrSessions = Array.isArray(options.herdrSessions) ? options.herdrSessions : [];
+  const herdrBySession = new Map();
+  for (const h of herdrSessions) {
+    if (h?.sessionId) herdrBySession.set(String(h.sessionId), h);
+  }
+  const sessionMeta = options.sessionMeta && typeof options.sessionMeta === 'object' ? options.sessionMeta : {};
+  const activeThreadId = options.activeThreadId ? String(options.activeThreadId) : '';
+  const lastAlmaActivatedAt = Number(options.lastAlmaActivatedAt || 0);
 
   // Build workspace sessions list across all records first
   const sessionMap = new Map();
@@ -67,27 +76,61 @@ export function buildMonitorSnapshot(records, options = {}) {
       lastTs: 0,
       turns: []
     };
+    if (r.title && !existing.title) existing.title = r.title;
     existing.agents.add(r.source || 'claude');
     const turnTotal = (r.inputTokens || 0) + (r.outputTokens || 0) + (r.cacheReadTokens || 0) + (r.cacheWriteTokens || 0);
     existing.totalTokens += turnTotal;
     existing.outTokens += (r.outputTokens || 0);
-    const ctx = (r.inputTokens || 0) + (r.cacheReadTokens || 0) + (r.cacheWriteTokens || 0);
-    if (ctx > existing.contextPeak) {
-      existing.contextPeak = ctx;
-      if (r.contextWindow) existing.contextWindow = r.contextWindow;
+    if (!r.isSubagent) {
+      const ctx = singleTurnContextTokens(r);
+      if (ctx > existing.contextPeak) {
+        existing.contextPeak = ctx;
+        if (r.contextWindow) existing.contextWindow = r.contextWindow;
+      }
     }
     if (r.ts > existing.lastTs) existing.lastTs = r.ts;
     existing.turns.push(r);
     sessionMap.set(sid, existing);
   }
 
+  // Include catalogued herdr sessions even before any scanner records arrive
+  for (const h of herdrSessions) {
+    const sid = h?.sessionId ? String(h.sessionId) : '';
+    if (!sid || sessionMap.has(sid)) continue;
+    sessionMap.set(sid, {
+      sessionId: sid,
+      project: h.cwd ? h.cwd.split('/').pop() : (h.tab || 'workspace'),
+      title: h.title || '',
+      agents: new Set([h.agent || 'herdr']),
+      totalTokens: 0,
+      outTokens: 0,
+      contextPeak: 0,
+      contextWindow: 200_000,
+      lastTs: 0,
+      turns: []
+    });
+  }
+
   const sessions = [...sessionMap.values()]
     .map(s => {
       const isLive = (now - s.lastTs) <= LIVE_RECENCY_MS;
       const tokPerSec = s.lastTs ? computeWindowTokPerSec(s.turns, s.lastTs) : 0;
+      const h = herdrBySession.get(s.sessionId) || null;
+      const meta = sessionMeta[s.sessionId] || null;
+      const kind = h ? 'herdr' : ((meta?.kind === 'alma' || s.sessionId === activeThreadId) ? 'alma' : 'cli');
+      const label = h
+        ? (h.tab || h.title || s.project)
+        : (kind === 'alma' ? (meta?.title || s.title || s.project) : s.project);
       return {
         sessionId: s.sessionId,
         project: s.project,
+        kind,
+        label,
+        paneId: h?.paneId || null,
+        herdrAgent: h?.agent || null,
+        herdrStatus: h?.status || null,
+        herdrFile: h?.file || null,
+        isActiveThread: kind === 'alma' && s.sessionId === activeThreadId,
         status: isLive ? 'live' : 'idle',
         agentCount: s.agents.size,
         agents: [...s.agents],
@@ -100,6 +143,30 @@ export function buildMonitorSnapshot(records, options = {}) {
       };
     })
     .sort((a, b) => b.lastTs - a.lastTs);
+
+  const RUNNING_HERDR = new Set(['running', 'working', 'streaming']);
+  const herdrList = sessions.filter(s => s.kind === 'herdr');
+  const detectedSession =
+    // 1) Actively running herdr pane
+    herdrList.find(s => RUNNING_HERDR.has(String(s.herdrStatus || '').toLowerCase())) ||
+    // 2) Herdr pane that produced newer records than the last Alma activation (within 120s)
+    herdrList.find(s =>
+      s.lastTs > lastAlmaActivatedAt && s.lastTs > 0 && (now - s.lastTs) <= 120_000
+    ) ||
+    // 3) Current Alma thread
+    (activeThreadId ? (sessions.find(s => s.sessionId === activeThreadId) || {
+      sessionId: activeThreadId,
+      kind: 'alma',
+      label: sessionMeta[activeThreadId]?.title || activeThreadId,
+      isActiveThread: true,
+      lastTs: 0
+    }) : null) ||
+    // 4) Most recent herdr or any session
+    herdrList[0] || sessions[0] || null;
+
+  const selectedSession = options.sessionId === 'auto'
+    ? (detectedSession?.sessionId || 'all')
+    : (options.sessionId || 'all');
 
   // Scope records by selectedSession
   const scoped = (selectedSession === 'all'
@@ -122,10 +189,12 @@ export function buildMonitorSnapshot(records, options = {}) {
     cacheWrite += (r.cacheWriteTokens || 0);
     out += (r.outputTokens || 0);
     think += (r.thinkingTokens || 0);
-    const ctx = (r.inputTokens || 0) + (r.cacheReadTokens || 0) + (r.cacheWriteTokens || 0);
-    if (ctx > contextPeak) {
-      contextPeak = ctx;
-      if (r.contextWindow) contextWindow = r.contextWindow;
+    if (!r.isSubagent) {
+      const ctx = singleTurnContextTokens(r);
+      if (ctx > contextPeak) {
+        contextPeak = ctx;
+        if (r.contextWindow) contextWindow = r.contextWindow;
+      }
     }
   }
 
@@ -280,6 +349,7 @@ export function buildMonitorSnapshot(records, options = {}) {
   return {
     updatedAt: now,
     selectedSession,
+    detectedSession,
     status,
     mainTokPerSec,
     peakTokPerSec,

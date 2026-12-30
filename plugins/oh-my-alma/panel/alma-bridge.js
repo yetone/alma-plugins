@@ -76,6 +76,19 @@
     return null;
   }
 
+  // 同步宿主当前主题的方角（square）与字体（font），styles.css 预设 html.alma-square 方角阶梯
+  function applyHostThemeStyle(style) {
+    const root = document.documentElement;
+    root.classList.toggle('alma-square', Boolean(style && style.square === true));
+    const font = style && typeof style.font === 'string' ? style.font.trim() : '';
+    if (font) {
+      const safeFont = font.replace(/["\\]/g, '');
+      root.style.setProperty('--sans', `"${safeFont}", -apple-system, "SF Pro Text", "Inter", "PingFang SC", system-ui, sans-serif`);
+    } else {
+      root.style.removeProperty('--sans');
+    }
+  }
+
   // 100% 跟随 Alma 宿主明暗与 --alma-background 亮度，不维护独立明暗覆写
   function syncHostThemeClass(forcedMode) {
     if (forcedMode === 'dark' || forcedMode === 'light') {
@@ -135,6 +148,7 @@
           if (v != null) memStore.set(k, String(v));
         }
         syncHostThemeClass(msg.colorScheme);
+        applyHostThemeStyle(msg.themeStyle);
         readyResolve();
         emitEvent('alma.ready', msg);
         return;
@@ -151,6 +165,7 @@
       if (msg.type === 'event') {
         if (msg.event === 'alma.theme.changed') {
           syncHostThemeClass(msg.payload?.colorScheme);
+          applyHostThemeStyle(msg.payload?.themeStyle);
         }
         emitEvent(msg.event, msg.payload);
       }
@@ -178,6 +193,7 @@
     on,
     postRaw,
     syncHostThemeClass,
+    applyHostThemeStyle,
     detectAlmaDark
   };
 })();

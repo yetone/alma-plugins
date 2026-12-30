@@ -140,6 +140,32 @@ function handleRequest(req) {
       catalog = { capItems, cacheItems, providers, providerModelItems };
     }
 
+    // agent_op_traces.context_tokens / chat_messages.metadata.usage 是单次请求的真实上下文占用；
+    // usage_records.input_tokens 是整条消息内多次 API 调用的累计值，不能直接当上下文水位。
+    let hasChatMessages = false;
+    let hasAgentOpTraces = false;
+    try {
+      hasChatMessages = Boolean(
+        db.get("SELECT 1 FROM pragma_table_info('chat_messages') WHERE name = 'metadata'")
+      );
+    } catch {}
+    try {
+      hasAgentOpTraces = Boolean(
+        db.get("SELECT 1 FROM pragma_table_info('agent_op_traces') WHERE name = 'context_tokens'")
+      );
+    } catch {}
+
+    // 标量子查询避免 LEFT JOIN agent_op_traces 在单消息多 trace 时放大行数
+    const traceCtxExpr = hasAgentOpTraces
+      ? "(SELECT a.context_tokens FROM agent_op_traces a WHERE a.message_id = u.message_id AND a.context_tokens > 0 ORDER BY a.updated_at DESC LIMIT 1), "
+      : '';
+    const metaCtxExpr = hasChatMessages
+      ? "CAST(json_extract(cm.metadata, '$.usage.contextTokens') AS INTEGER), CAST(json_extract(cm.metadata, '$.usage.inputTokens') AS INTEGER), "
+      : '';
+    const contextSelect = (traceCtxExpr || metaCtxExpr)
+      ? 'COALESCE(' + traceCtxExpr + metaCtxExpr + '0) AS context_tokens'
+      : '0 AS context_tokens';
+
     try {
       mainRows = db.all(
         'SELECT ' +
@@ -149,10 +175,12 @@ function handleRequest(req) {
           'u.cache_write_input_tokens, u.reasoning_tokens, u.total_tokens, ' +
           'u.timestamp, u.created_at, ' +
           't.title AS thread_title, t.is_generating AS is_generating, ' +
-          'w.name AS workspace_name, w.path AS workspace_path, w.worktree_branch AS worktree_branch ' +
+          'w.name AS workspace_name, w.path AS workspace_path, w.worktree_branch AS worktree_branch, ' +
+          contextSelect + ' ' +
         'FROM usage_records u ' +
         'LEFT JOIN chat_threads t ON t.id = u.thread_id ' +
         'LEFT JOIN workspaces w ON w.id = t.workspace_id ' +
+        (hasChatMessages ? 'LEFT JOIN chat_messages cm ON cm.id = u.message_id ' : '') +
         'WHERE u.rowid > ? ' +
         'ORDER BY u.rowid ASC',
         lastMainRowId
@@ -603,6 +631,9 @@ function rowToMainRecord(row, catalog) {
     branch: String(row.worktree_branch || '').trim(),
     sessionId: String(row.thread_id || 'alma-main'),
     sessionTitle: String(row.thread_title || '').trim(),
+    ...(Number(row.context_tokens || row.context_input_tokens) > 0
+      ? { contextTokens: Math.round(Number(row.context_tokens || row.context_input_tokens)) }
+      : {}),
     inputTokens: tok.inputTokens,
     outputTokens: tok.outputTokens,
     thinkingTokens: tok.thinkingTokens,
@@ -644,6 +675,7 @@ function rowToAuxRecord(row, catalog) {
     branch: '',
     sessionId: String(row.thread_id || `alma-aux-${purpose}`),
     sessionTitle: String(row.thread_title || `Alma ${purpose}`),
+    contextTokens: 0,
     inputTokens: tok.inputTokens,
     outputTokens: tok.outputTokens,
     thinkingTokens: tok.thinkingTokens,

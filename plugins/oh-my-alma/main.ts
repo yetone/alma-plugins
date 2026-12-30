@@ -1,5 +1,6 @@
 // OhMyAlma — Alma 复合插件主入口
 // 整合本地 AI CLI + Alma 原生 Token 监控与 16 套主题（6 墨观 Inkstone + 10 折纸玻璃 Origami Glass）
+import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,9 @@ import { buildReport, buildCsv, filterAndPriceRecords } from './src/report.mjs';
 import { analyzeBreakdown, buildExplainPrompt } from './src/breakdown.mjs';
 import { buildMonitorSnapshot, buildMonitorMarkdown, nextPollIntervalMs } from './src/monitor.mjs';
 import { buildContextAlertTooltip, fmtContextK } from './src/context-water.mjs';
+import { parseHerdrTurnsFromFile } from './src/herdr-turns.mjs';
+import { getGreenStatus, saveGreenConfig, saveGreenRestore, toggleGreenMode } from './src/green-mode.mjs';
+import { readAntigravityDb } from './src/antigravity-db.mjs';
 import { ALL_THEMES, THEME_COLLECTIONS, findThemeByName, toPanelThemeItem } from './src/themes.mjs';
 
 function fmtCompact(n: number) {
@@ -29,12 +33,11 @@ const ALMA_API_BASE = `http://127.0.0.1:${process.env.ALMA_PORT || '23001'}`;
 const PANEL_STORAGE_KEYS = new Set(['oh-my-alma.uiState.v1']);
 const BUSINESS_UI_KEYS = ['currency', 'refreshSec', 'showBudgetStrip', 'defaultView'];
 
+// 与 @ui 重绘的 assets/icon.svg / panel/icons.js 品牌矢量保持一致（单色 currentColor 适配状态栏）
 const TOOLBAR_ICON_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
-  '<path d="M3 19h18"/>' +
-  '<rect x="5" y="11" width="3.5" height="8" rx="0.8"/>' +
-  '<rect x="10.25" y="7" width="3.5" height="12" rx="0.8"/>' +
-  '<rect x="15.5" y="4" width="3.5" height="15" rx="0.8"/>' +
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M3.34 19a10 10 0 1 1 17.32 0"/>' +
+  '<path d="M6.2 14h2.2l2-3.4 3.2 6.8 2-3.4h2.2"/>' +
   '</svg>';
 
 const ZAP_ICON_SVG =
@@ -204,6 +207,149 @@ async function fetchAlmaApi(path: string, init?: RequestInit) {
   return data;
 }
 
+// 复用 network:localhost 读取宿主当前主题的方角/字体配置，让面板跟随 Alma 的 square / font
+type HostThemeStyle = { square?: boolean; font?: string };
+async function fetchHostThemeStyle(): Promise<{ colorScheme?: string; style: HostThemeStyle }> {
+  try {
+    const s: any = await fetchAlmaApi('/api/settings');
+    const mode = s?.general?.theme;
+    const colorScheme = mode === 'light'
+      ? 'light'
+      : (mode === 'dark' || mode === 'soft-dark' ? 'dark' : undefined);
+    const key = mode === 'light'
+      ? s?.themeConfig?.lightTheme
+      : s?.themeConfig?.darkTheme;
+    const raw = key ? s?.themeConfig?.styles?.[String(key)] : null;
+    const style: HostThemeStyle = {};
+    if (raw && typeof raw.square === 'boolean') style.square = raw.square;
+    if (raw && typeof raw.font === 'string' && raw.font.trim()) style.font = raw.font.trim();
+    return { colorScheme, style };
+  } catch {
+    return { style: {} };
+  }
+}
+
+// 复用现有 network:localhost 权限读取 Alma 原生上下文真值（5s 轻量缓存）
+const ACTIVE_THREAD_CONTEXT_TTL_MS = 5000;
+let activeThreadContext: {
+  threadId: string;
+  contextTokens: number;
+  contextWindow?: number;
+  model?: string;
+  title?: string;
+} | null = null;
+let activeThreadContextTs = 0;
+
+async function fetchActiveThreadContext(threadId: string) {
+  const id = String(threadId || '').trim();
+  if (!id) return null;
+  if (activeThreadContext?.threadId === id && Date.now() - activeThreadContextTs < ACTIVE_THREAD_CONTEXT_TTL_MS) {
+    return activeThreadContext;
+  }
+  let value: typeof activeThreadContext = null;
+  try {
+    const thread = await fetchAlmaApi(`/api/threads/${encodeURIComponent(id)}`);
+    const model = thread?.model ? String(thread.model) : '';
+    if (model) {
+      const usage = await fetchAlmaApi(
+        `/api/threads/${encodeURIComponent(id)}/context-usage?model=${encodeURIComponent(model)}`
+      );
+      const tokens = Math.max(0, Number(usage?.totalTokens || 0));
+      if (tokens > 0) {
+        value = {
+          threadId: id,
+          contextTokens: Math.round(tokens),
+          contextWindow: Number(usage?.contextWindow) > 0 ? Math.round(Number(usage.contextWindow)) : undefined,
+          model,
+          title: thread?.title ? String(thread.title) : undefined,
+        };
+      }
+    }
+  } catch {
+    // 原生接口不可用时静默退回本地记录，绝不阻断扫描
+  }
+  activeThreadContext = value;
+  activeThreadContextTs = Date.now();
+  return value;
+}
+
+// 复用 network:localhost 只读目录：10s workspaces TTL + 15s 每 pane 文件元信息 TTL，fail-open 不阻塞实时 tick
+type HerdrCatalogEntry = {
+  paneId: string;
+  sessionId: string;
+  tab: string;
+  title: string;
+  agent: string;
+  status: string;
+  cwd: string;
+  file: string;
+  kind: 'herdr';
+};
+const HERDR_WORKSPACES_TTL_MS = 10_000;
+const HERDR_CHAT_TTL_MS = 15_000;
+let herdrCatalog: HerdrCatalogEntry[] = [];
+let herdrCatalogTs = 0;
+let herdrCatalogBusy = false;
+let greenBusy = false;
+const herdrChatMeta = new Map<string, { ts: number; sessionId: string; file: string }>();
+
+async function refreshHerdrCatalog(force = false) {
+  if (herdrCatalogBusy) return herdrCatalog;
+  if (!force && Date.now() - herdrCatalogTs < HERDR_WORKSPACES_TTL_MS) return herdrCatalog;
+  herdrCatalogBusy = true;
+  try {
+    const data = await fetchAlmaApi('/api/herdr/workspaces');
+    const chats: Array<Record<string, any>> = [];
+    for (const ws of data?.workspaces || []) {
+      for (const c of ws?.chats || []) chats.push(c);
+    }
+    const metas = new Map<string, { sessionId: string; file: string }>();
+    // 并发 <= 4，避免瞬时打满本地接口
+    for (let i = 0; i < chats.length; i += 4) {
+      await Promise.all((chats.slice(i, i + 4)).map(async c => {
+        const paneId = String(c?.pane_id || '').trim();
+        if (!paneId) return;
+        const hit = herdrChatMeta.get(paneId);
+        if (hit && Date.now() - hit.ts < HERDR_CHAT_TTL_MS) {
+          metas.set(paneId, { sessionId: hit.sessionId, file: hit.file });
+          return;
+        }
+        try {
+          const r = await fetchAlmaApi(`/api/herdr/chat?pane=${encodeURIComponent(paneId)}&limit=1`);
+          // agy 的 session_id 可能带 ~分支 后缀，去后缀对齐 convId
+          const meta = {
+            sessionId: String(r?.session_id || '').split('~')[0],
+            file: String(r?.file || '')
+          };
+          herdrChatMeta.set(paneId, { ts: Date.now(), ...meta });
+          metas.set(paneId, meta);
+        } catch {}
+      }));
+    }
+    herdrCatalog = chats.map(c => {
+      const paneId = String(c?.pane_id || '');
+      const meta = metas.get(paneId) || { sessionId: '', file: '' };
+      return {
+        paneId,
+        sessionId: meta.sessionId,
+        tab: String(c?.tab || ''),
+        title: String(c?.title || ''),
+        agent: String(c?.agent || ''),
+        status: String(c?.status || ''),
+        cwd: String(c?.cwd || ''),
+        file: meta.file,
+        kind: 'herdr' as const
+      };
+    }).filter(h => h.paneId && h.sessionId);
+    herdrCatalogTs = Date.now();
+  } catch {
+    // fail-open：目录不可用时保留上一次缓存，不阻断扫描与实时页
+  } finally {
+    herdrCatalogBusy = false;
+  }
+  return herdrCatalog;
+}
+
 async function syncInkstoneCustomThemes(opts: {
   onlyName?: string;
   applyPair?: { light?: string; dark?: string; switchMode?: 'light' | 'dark' };
@@ -277,6 +423,516 @@ async function syncInkstoneCustomThemes(opts: {
   return { created, updated, total: targets.length, themeCount: ALL_THEMES.length };
 }
 
+export interface WorkspaceOpenDeps {
+  context?: any;
+  platform?: string;
+  spawn?: typeof nodeSpawn;
+  existsSync?: (p: string) => boolean;
+}
+
+/**
+ * 「活跃上下文行 ↗」处理器：
+ * - macOS 走 detached 子进程 `open <url>` 真实唤起系统 URL（宿主 server.mjs 的 openExternal 在 headless 下是空壳）；
+ * - 非 macOS 回退 context.ui.openExternal，缺失时返回明确 unsupported 原因；
+ * - Alma 会话优先 `alma://thread/<id>`，失败/非 Alma 回退 `open <cwd>`；
+ * - 所有失败原因（含真实 stderr / errno）汇总进 reason，不静默吞成 copiedOnly。
+ */
+export function createWorkspaceOpenHandler(deps: WorkspaceOpenDeps = {}) {
+  const ctx = deps.context || {};
+  const platform = deps.platform || process.platform;
+  const spawnFn = deps.spawn || nodeSpawn;
+  const exists = deps.existsSync || existsSync;
+
+  const openViaSpawn = (target: string, label: string): Promise<{ ok: boolean; error?: string }> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = (r: { ok: boolean; error?: string }) => {
+        if (!settled) {
+          settled = true;
+          resolve(r);
+        }
+      };
+      let child: any;
+      try {
+        child = spawnFn('open', [target], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      } catch (err: any) {
+        finish({ ok: false, error: `${label}失败：spawn open 抛出 ${err?.code || err?.errno || 'ERR'} ${err?.message || String(err)}` });
+        return;
+      }
+      let stderr = '';
+      try {
+        child?.stderr?.on?.('data', (chunk: any) => { stderr += String(chunk); });
+      } catch {}
+      child?.once?.('error', (err: any) => {
+        finish({ ok: false, error: `${label}失败：spawn open ${err?.code || err?.errno || 'ERR'} ${err?.message || String(err)}` });
+      });
+      child?.once?.('close', (code: number | null, signal: string | null) => {
+        if (code === 0) {
+          finish({ ok: true });
+          return;
+        }
+        const detail = stderr.trim();
+        finish({
+          ok: false,
+          error: `${label}失败：open 退出码 ${code ?? 'null'}${signal ? ` signal=${signal}` : ''}${detail ? `：${detail}` : ''}`,
+        });
+      });
+      try { child?.unref?.(); } catch {}
+    });
+
+  const openViaHost = async (uri: string, label: string): Promise<{ ok: boolean; error?: string }> => {
+    const openExternal = typeof ctx.ui?.openExternal === 'function' ? ctx.ui.openExternal.bind(ctx.ui) : null;
+    if (!openExternal) {
+      return { ok: false, error: `${label}失败：当前平台 ${platform} 不支持直接唤起系统 URL（unsupported），宿主也未提供 openExternal` };
+    }
+    try {
+      const opened = await openExternal(uri);
+      if (opened === false) return { ok: false, error: `${label}失败：宿主 openExternal 返回未打开` };
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: `${label}失败：宿主 openExternal 异常 ${err?.code || err?.errno || ''} ${err?.message || String(err)}`.trim() };
+    }
+  };
+
+  const openUri = (uri: string, label: string) => (platform === 'darwin' ? openViaSpawn(uri, label) : openViaHost(uri, label));
+  const openFolder = (dir: string, label: string) =>
+    platform === 'darwin' ? openViaSpawn(dir, label) : openViaHost(pathToFileURL(dir).href, label);
+
+  return async (input: any) => {
+    const req = input || {};
+    const cwd = String(req.cwd || '').trim();
+    const source = String(req.source || '').trim();
+    const threadId = String(req.session || '').trim();
+    const lbl = req.project
+      ? (req.branch ? `${req.project} (${req.branch})` : req.project)
+      : (req.title ? String(req.title) : '会话');
+    const reasons: string[] = [];
+
+    // 1) 优先跳到对应的 Alma 会话（alma://thread/<id> 深链）
+    if (source === 'alma') {
+      if (!threadId) {
+        reasons.push('未取到会话 thread id');
+      } else {
+        let threadExists: boolean | null = null;
+        if (typeof ctx.chat?.getThread === 'function') {
+          try {
+            const th = await ctx.chat.getThread(threadId);
+            threadExists = Boolean(th);
+          } catch (err: any) {
+            // 查询失败不阻断深链尝试，交给真实唤起结果判断
+            threadExists = true;
+            ctx.logger?.warn?.(`usage.workspace.open: getThread(${threadId}) 失败：${err?.message || err}`);
+          }
+        } else {
+          threadExists = true;
+        }
+        if (threadExists === false) {
+          reasons.push(`Alma 会话不存在或已删除：${threadId}`);
+        } else if (threadExists === true) {
+          const deep = await openUri(`alma://thread/${encodeURIComponent(threadId)}`, '打开 Alma 会话');
+          if (deep.ok) {
+            return {
+              ok: true,
+              openedThread: true,
+              threadId,
+              workspaceName: lbl,
+              cwd: cwd || undefined,
+              message: `已跳转到 Alma 会话：${lbl}`,
+            };
+          }
+          reasons.push(deep.error || '打开 Alma 会话失败');
+        }
+      }
+    }
+
+    // 2) 回退：打开工作目录（macOS 用 open <cwd> 打开访达）
+    if (cwd) {
+      if (!exists(cwd)) {
+        reasons.push(`工作目录不存在：${cwd}`);
+      } else {
+        const opened = await openFolder(cwd, '打开访达目录');
+        if (opened.ok) {
+          return {
+            ok: true,
+            openedExternal: true,
+            workspaceName: lbl,
+            cwd,
+            message: `已在访达打开：${cwd}`,
+          };
+        }
+        reasons.push(opened.error || '打开访达目录失败');
+      }
+    } else {
+      reasons.push('该会话未记录本地工作目录');
+    }
+
+    // 3) 全部失败：返回真实原因（含 stderr / errno），不静默吞成 copiedOnly
+    return {
+      ok: false,
+      workspaceName: lbl,
+      cwd: cwd || undefined,
+      reason: reasons.join('；') || '无法打开对应工作目录',
+    };
+  };
+}
+
+export interface WatchdogDeps {
+  apiFetch?: (path: string, init?: RequestInit) => Promise<any>;
+  home?: string;
+  readFile?: (p: string) => string;
+  exists?: (p: string) => boolean;
+  spawn?: typeof nodeSpawn;
+  platform?: string;
+  context?: any;
+}
+
+const WATCHDOG_PLUGIN_ID = 'room-watchdog';
+const WATCHDOG_LOG_LIMIT = 20;
+const WATCHDOG_SNAPSHOT_FIELDS = [
+  'pluginId', 'enabled', 'paused', 'running', 'cycles', 'lastRunAt',
+  'lastExitCode', 'lastDurationMs', 'lastError', 'scriptPath', 'python',
+  'launchAgentActive', 'config',
+] as const;
+
+export interface WatchdogConfig {
+  intervalSec: number;
+  silenceSec: number;
+  cooldownSec: number;
+  maxWakes: number;
+  roomId: string;
+}
+
+export const WATCHDOG_DEFAULT_CONFIG: WatchdogConfig = {
+  intervalSec: 120,
+  silenceSec: 720,
+  cooldownSec: 1800,
+  maxWakes: 2,
+  // 房间 ID 因环境而异，仓库默认留空（未配置）；本地由插件配置/环境变量提供
+  roomId: '',
+};
+
+export const WATCHDOG_CONFIG_LIMITS = {
+  intervalSec: { min: 30, max: 3600 },
+  silenceSec: { min: 60, max: 86400 },
+  cooldownSec: { min: 0, max: 86400 },
+  maxWakes: { min: 1, max: 10 },
+} as const;
+
+export const WATCHDOG_ROOM_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+
+/** 宽松归一化：越界钳制、缺失回退（用于 status 兜底读取配置文件/插件上报） */
+export function normalizeWatchdogConfig(raw: any, defaults: WatchdogConfig = WATCHDOG_DEFAULT_CONFIG): WatchdogConfig {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out: any = {};
+  for (const key of ['intervalSec', 'silenceSec', 'cooldownSec', 'maxWakes'] as const) {
+    const v = Number(src[key]);
+    const { min, max } = WATCHDOG_CONFIG_LIMITS[key];
+    out[key] = src[key] === undefined || src[key] === null || src[key] === '' || !Number.isFinite(v)
+      ? defaults[key]
+      : Math.min(max, Math.max(min, Math.round(v)));
+  }
+  const roomRaw = typeof src.roomId === 'string' ? src.roomId.trim() : '';
+  out.roomId = WATCHDOG_ROOM_ID_RE.test(roomRaw) ? roomRaw : defaults.roomId;
+  return out as WatchdogConfig;
+}
+
+/** 严格校验：越界/非数字直接拒绝，整数强制取整（用于保存配置） */
+export function validateWatchdogConfig(raw: any): { ok: boolean; config?: WatchdogConfig; error?: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'config must be an object' };
+  }
+  const out: any = {};
+  for (const key of ['intervalSec', 'silenceSec', 'cooldownSec', 'maxWakes'] as const) {
+    const rawVal = raw[key];
+    const n = typeof rawVal === 'number' ? rawVal : Number(rawVal);
+    const { min, max } = WATCHDOG_CONFIG_LIMITS[key];
+    if (rawVal === undefined || rawVal === null || rawVal === '' || !Number.isFinite(n)) {
+      return { ok: false, error: `${key} must be an integer within ${min}-${max}` };
+    }
+    const v = Math.round(n);
+    if (v < min || v > max) {
+      return { ok: false, error: `${key} out of range: ${v} not in ${min}-${max}` };
+    }
+    out[key] = v;
+  }
+  const roomRaw = raw.roomId === undefined || raw.roomId === null ? '' : raw.roomId;
+  if (typeof roomRaw !== 'string') {
+    return { ok: false, error: 'roomId must be a string' };
+  }
+  const roomTrim = roomRaw.trim();
+  // 空字符串表示未配置（仓库默认），非空必须符合房间 ID 规则
+  if (roomTrim !== '' && !WATCHDOG_ROOM_ID_RE.test(roomTrim)) {
+    return { ok: false, error: 'roomId must match /^[A-Za-z0-9_-]{6,64}$/' };
+  }
+  out.roomId = roomTrim;
+  return { ok: true, config: out as WatchdogConfig };
+}
+
+function watchdogPaths(home: string) {
+  const base = join(home, '.config', 'alma');
+  return {
+    statePath: join(base, 'room-watchdog-plugin-state.json'),
+    configPath: join(base, 'room-watchdog-config.json'),
+    logPaths: [
+      join(base, 'logs', 'room-watchdog-plugin.log'),
+      join(base, 'logs', 'room-watchdog.log'),
+    ],
+    pluginDir: join(base, 'plugins', WATCHDOG_PLUGIN_ID),
+  };
+}
+
+export function pickWatchdogSnapshot(raw: any): Record<string, any> {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const nested = src.state && typeof src.state === 'object' && !Array.isArray(src.state) ? src.state : {};
+  const out: Record<string, any> = {};
+  for (const key of WATCHDOG_SNAPSHOT_FIELDS) {
+    if (src[key] !== undefined) out[key] = src[key];
+    else if (nested[key] !== undefined) out[key] = nested[key];
+  }
+  return out;
+}
+
+export function classifyWatchdogState(input: any): string {
+  const v = input || {};
+  if (!v.installed) return 'missing';
+  if (!v.enabled) return 'disabled';
+  if (v.lastError || (typeof v.lastExitCode === 'number' && v.lastExitCode !== 0)) return 'error';
+  if (v.paused) return 'paused';
+  if (v.running) return 'running';
+  return 'on';
+}
+
+export function parseWatchdogLog(text: string, limit = WATCHDOG_LOG_LIMIT): Array<{ time: string; text: string; level: string }> {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const tail = lines.slice(-Math.max(1, limit));
+  return tail.map(line => {
+    let time = '';
+    let body = line;
+    const m = /^(\d{4}-\d{2}-\d{2}[ T])?(\d{2}:\d{2}:\d{2})\s+(.*)$/.exec(line);
+    if (m) {
+      time = m[2];
+      body = m[3];
+    }
+    if (body.length > 400) body = `${body.slice(0, 400)}…`;
+    const level = /\b(error|err|fail(?:ed|ure)?|exception|traceback|fatal)\b/i.test(body)
+      ? 'err'
+      : /\b(warn(?:ing)?|timeout alert|fuse tripped|skip:|cooldown)\b/i.test(body)
+        ? 'warn'
+        : '';
+    return { time, text: body, level };
+  });
+}
+
+/**
+ * room-watchdog 独立插件的状态桥：
+ * - 优先 POST /api/plugins/execute-command (room-watchdog.status)；
+ * - execute-command 不可用（插件未加载/未实现命令）时降级读快照文件 + GET /api/plugins；
+ * - 日志读 ~/.config/alma/logs/room-watchdog-plugin.log，兜底 room-watchdog.log；
+ * - 插件未安装/未启用分别映射为 missing / disabled，不抛错。
+ */
+export function createWatchdogService(deps: WatchdogDeps = {}) {
+  const home = deps.home || homedir();
+  const apiFetch = deps.apiFetch || fetchAlmaApi;
+  const readFile = deps.readFile || ((p: string) => readFileSync(p, 'utf8'));
+  const exists = deps.exists || existsSync;
+  const spawnFn = deps.spawn || nodeSpawn;
+  const platform = deps.platform || process.platform;
+  const ctx = deps.context || {};
+  const paths = watchdogPaths(home);
+
+  async function status() {
+    const errors: Array<{ step: string; error: string }> = [];
+    let plugin: any = null;
+    try {
+      const list = await apiFetch('/api/plugins');
+      if (Array.isArray(list)) plugin = list.find((p: any) => p && p.id === WATCHDOG_PLUGIN_ID) || null;
+      else errors.push({ step: 'GET /api/plugins', error: 'unexpected_response' });
+    } catch (err: any) {
+      errors.push({ step: 'GET /api/plugins', error: err?.message || String(err) });
+    }
+
+    let commandResult: Record<string, any> | null = null;
+    let commandAvailable = false;
+    let commandError = '';
+    try {
+      const r = await apiFetch('/api/plugins/execute-command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commandId: `${WATCHDOG_PLUGIN_ID}.status`, args: [] }),
+      });
+      if (r && typeof r === 'object' && !r.error && r.ok !== false) {
+        const payload = (r.result && typeof r.result === 'object') ? r.result : r;
+        const picked = pickWatchdogSnapshot(payload);
+        if (Object.keys(picked).length > 0) {
+          commandResult = picked;
+          commandAvailable = true;
+        }
+      } else if (r && typeof r === 'object' && r.error) {
+        commandError = String(r.error);
+      }
+    } catch (err: any) {
+      commandError = err?.message || String(err);
+    }
+
+    let snapshot: Record<string, any> | null = null;
+    if (exists(paths.statePath)) {
+      try {
+        snapshot = pickWatchdogSnapshot(JSON.parse(readFile(paths.statePath)));
+      } catch (err: any) {
+        errors.push({ step: 'read state snapshot', error: err?.message || String(err) });
+      }
+    }
+
+    const merged: Record<string, any> = { ...(snapshot || {}), ...(commandResult || {}) };
+    // 配置：优先用插件 status 上报的 config；缺失时只读配置文件兜底，损坏/越界回退并钳制
+    let configRaw: any = merged.config;
+    if (!configRaw || typeof configRaw !== 'object' || Array.isArray(configRaw)) {
+      configRaw = null;
+      if (exists(paths.configPath)) {
+        try {
+          configRaw = JSON.parse(readFile(paths.configPath));
+        } catch (err: any) {
+          errors.push({ step: 'read config', error: err?.message || String(err) });
+        }
+      }
+    }
+    const config = normalizeWatchdogConfig(configRaw);
+    const installed = Boolean(plugin) || commandAvailable;
+    const enabled = installed && (plugin ? plugin.enabled !== false : merged.enabled !== false);
+    const paused = Boolean(merged.paused);
+    const running = Boolean(merged.running);
+    const lastError = merged.lastError ? String(merged.lastError) : null;
+    const lastExitCode = typeof merged.lastExitCode === 'number' ? merged.lastExitCode : null;
+    const state = classifyWatchdogState({ installed, enabled, paused, running, lastError, lastExitCode });
+    // 旧 LaunchAgent 的 plist 仍在磁盘：下次登录会与插件重复巡检（插件未上报时由桥接侧兜底探测）
+    let launchAgentActive = merged.launchAgentActive === true;
+    if (merged.launchAgentActive === undefined) {
+      try {
+        launchAgentActive = exists(join(home, 'Library', 'LaunchAgents', 'com.alma.room-watchdog.plist'));
+      } catch {}
+    }
+
+    let logPath = '';
+    let logText = '';
+    for (const p of paths.logPaths) {
+      if (!exists(p)) continue;
+      try {
+        const t = readFile(p);
+        logPath = p;
+        logText = t;
+        if (String(t).trim()) break;
+      } catch {}
+    }
+    const logLines = parseWatchdogLog(logText, WATCHDOG_LOG_LIMIT);
+
+    const numOrNull = (v: any) => (v == null ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+    return {
+      ok: true,
+      pluginId: WATCHDOG_PLUGIN_ID,
+      installed,
+      enabled,
+      paused,
+      running,
+      state,
+      cycles: numOrNull(merged.cycles),
+      lastRunAt: merged.lastRunAt == null ? null : merged.lastRunAt,
+      lastExitCode,
+      lastDurationMs: numOrNull(merged.lastDurationMs),
+      lastError,
+      scriptPath: merged.scriptPath ? String(merged.scriptPath) : null,
+      python: merged.python ? String(merged.python) : null,
+      launchAgentActive,
+      config,
+      logPath: logPath || paths.logPaths[0],
+      logLines,
+      commandAvailable,
+      commandError: commandError || null,
+      degraded: !commandAvailable,
+      pluginFound: Boolean(plugin),
+      errors,
+    };
+  }
+
+  async function toggle(enabled: boolean) {
+    const want = Boolean(enabled);
+    const action = want ? 'enable' : 'disable';
+    try {
+      await apiFetch(`/api/plugins/${WATCHDOG_PLUGIN_ID}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err), action };
+    }
+    const st = await status();
+    return { ok: true, enabled: want, action, status: st };
+  }
+
+  async function runNow() {
+    try {
+      const r = await apiFetch('/api/plugins/execute-command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commandId: `${WATCHDOG_PLUGIN_ID}.run-now`, args: [] }),
+      });
+      if (r && typeof r === 'object' && r.error) return { ok: false, error: String(r.error) };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+    const st = await status();
+    return { ok: true, status: st };
+  }
+
+  async function saveConfig(cfg: any) {
+    const checked = validateWatchdogConfig(cfg);
+    if (!checked.ok) return { ok: false, error: checked.error || 'invalid config' };
+    try {
+      const r = await apiFetch('/api/plugins/execute-command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commandId: `${WATCHDOG_PLUGIN_ID}.config.save`, args: [checked.config] }),
+      });
+      if (!r || typeof r !== 'object') return { ok: false, error: 'empty response' };
+      if (r.error) return { ok: false, error: String(r.error) };
+      const payload = (r.result && typeof r.result === 'object') ? r.result : r;
+      if (payload.ok === false) return { ok: false, error: String(payload.error || 'save failed') };
+      const saved = payload.config && typeof payload.config === 'object'
+        ? normalizeWatchdogConfig(payload.config)
+        : (checked.config as WatchdogConfig);
+      return { ok: true, config: saved };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  async function openLog() {
+    const p = paths.logPaths.find(x => exists(x)) || paths.logPaths[0];
+    if (platform === 'darwin') {
+      try {
+        const child = spawnFn('open', [p], { detached: true, stdio: 'ignore' });
+        child?.unref?.();
+        return { ok: true, path: p };
+      } catch (err: any) {
+        return { ok: false, path: p, error: err?.message || String(err) };
+      }
+    }
+    const openExternal = typeof ctx.ui?.openExternal === 'function' ? ctx.ui.openExternal.bind(ctx.ui) : null;
+    if (!openExternal) return { ok: false, path: p, error: `unsupported platform: ${platform}` };
+    try {
+      const opened = await openExternal(pathToFileURL(p).href);
+      return opened === false ? { ok: false, path: p, error: 'openExternal returned false' } : { ok: true, path: p };
+    } catch (err: any) {
+      return { ok: false, path: p, error: err?.message || String(err) };
+    }
+  }
+
+  return { status, toggle, runNow, saveConfig, openLog, paths };
+}
+
 export async function activate(context: any) {
   const cacheDir =
     context.globalStoragePath ||
@@ -300,9 +956,10 @@ export async function activate(context: any) {
   let monitorTicking = false;
   let leaseExpiresAt = 0;
   let idleSince = Date.now();
-  let activeMonitorSession = 'all';
+  let activeMonitorSession = 'auto';
   let lastSnapHash = '';
   let currentActiveThreadId = '';
+  let lastAlmaActivatedAt = 0;
   let copySeq = 1;
   const pendingCopyAcks = new Map<string, (ok: boolean) => void>();
 
@@ -387,6 +1044,7 @@ export async function activate(context: any) {
       scanAntigravity: true,
       activeThreadId: currentActiveThreadId,
       almaActiveThreads,
+      activeThreadContext: activeThreadContext?.threadId === currentActiveThreadId ? activeThreadContext : undefined,
     });
     const monthRep = buildReport(records, priceBook, { range: 'month', enabledSources });
     const budget = computeBudgetStatus(todayRep.kpis.totalUsd, monthRep.kpis.totalUsd, settings);
@@ -434,21 +1092,13 @@ export async function activate(context: any) {
   waterItem.command = `${context.id}.openPanel`;
   waterItem.hide();
 
-  // 创建侧边栏面板与工具栏按钮
+  // 创建侧边栏面板
   const panelHtml = buildPanelHtml(context.extensionPath);
   const panel = context.ui.createPanel({
     id: 'oh-my-alma',
     title: 'OhMyAlma',
     icon: TOOLBAR_ICON_SVG,
     html: panelHtml,
-  });
-
-  const toolbarBtn = context.ui.createToolbarButton({
-    id: 'oh-my-alma',
-    icon: TOOLBAR_ICON_SVG,
-    tooltip: 'OhMyAlma · Token 监控与墨观主题',
-    priority: 15,
-    onClick: () => panel.toggle(),
   });
 
   function postEvent(event: string, payload: any) {
@@ -498,6 +1148,8 @@ export async function activate(context: any) {
       priceBook.setHostPrices(scanner.getAlmaPricingCatalog?.() || {});
       invalidateSummaryCache();
       updateStatusBar();
+      if (currentActiveThreadId) void fetchActiveThreadContext(currentActiveThreadId);
+      void refreshHerdrCatalog(forceDiscovery);
       if (notifyPanel && (res.added > 0 || forceDiscovery)) {
         postEvent('usage.changed', { updatedAt: Date.now() });
       }
@@ -521,12 +1173,17 @@ export async function activate(context: any) {
   function buildSnap(sessionId: string) {
     const enabled = getEnabledSourcesSet();
     const filtered = scanner.getRecords().filter((r: any) => !r.source || enabled.has(r.source));
-    return buildMonitorSnapshot(filtered, { sessionId });
+    return buildMonitorSnapshot(filtered, {
+      sessionId,
+      herdrSessions: herdrCatalog,
+      activeThreadId: currentActiveThreadId,
+      lastAlmaActivatedAt
+    });
   }
 
   function snapshotSig(snap: any) {
     const lastBar = snap?.bars?.length ? snap.bars[snap.bars.length - 1] : null;
-    return `${snap?.status}|${snap?.sessionId}|${snap?.tokPerSec}|${snap?.bars?.length || 0}|${lastBar?.id || ''}|${lastBar?.total || 0}|${snap?.sessions?.length || 0}`;
+    return `${snap?.status}|${snap?.sessionId}|${snap?.detectedSession?.sessionId || ''}|${snap?.detectedSession?.kind || ''}|${snap?.tokPerSec}|${snap?.bars?.length || 0}|${lastBar?.id || ''}|${lastBar?.total || 0}|${snap?.sessions?.length || 0}`;
   }
 
   function stopMonitorLoop() {
@@ -544,6 +1201,7 @@ export async function activate(context: any) {
       await scanner.scan(settings, { hotOnly: true });
       if (disposed || Date.now() >= leaseExpiresAt) return;
       priceBook.setHostPrices(scanner.getAlmaPricingCatalog?.() || {});
+      void refreshHerdrCatalog();
       const snap = buildSnap(activeMonitorSession);
       if (snap.status === 'live') idleSince = Date.now();
       const sig = snapshotSig(snap);
@@ -613,6 +1271,8 @@ export async function activate(context: any) {
   // 注册全部 RPC 处理器
   // 主题切换 Latest-Wins 串行队列（高频连点时仅执行最新目标）
   const themeQueue = createLatestWinsQueue();
+  // room-watchdog 独立插件状态桥（execute-command 不可用时降级读快照 + /api/plugins）
+  const watchdogService = createWatchdogService({ context, apiFetch: fetchAlmaApi });
 
   const rpcHandlers: Record<string, (input: any) => Promise<any>> = {
     'telemetry.attach': async (input) => {
@@ -621,6 +1281,7 @@ export async function activate(context: any) {
       leaseExpiresAt = Date.now() + 95_000;
       loadSettings();
       await scanner.scan(settings, { hotOnly: true });
+      await refreshHerdrCatalog();
       if (disposed) return buildSnap(activeMonitorSession);
       priceBook.setHostPrices(scanner.getAlmaPricingCatalog?.() || {});
       const snap = buildSnap(activeMonitorSession);
@@ -642,6 +1303,84 @@ export async function activate(context: any) {
       leaseExpiresAt = 0;
       stopMonitorLoop();
       return { ok: true };
+    },
+    'herdr.turns': async (input) => {
+      const req = input || {};
+      await refreshHerdrCatalog();
+      const pane = String(req.paneId || '').trim();
+      const sid = String(req.sessionId || '').trim().split('~')[0];
+      let entry = herdrCatalog.find(h => (pane && h.paneId === pane) || (sid && h.sessionId === sid));
+      if (!entry && pane) {
+        try {
+          const r = await fetchAlmaApi(`/api/herdr/chat?pane=${encodeURIComponent(pane)}&limit=1`);
+          const file = String(r?.file || '');
+          if (file) {
+            entry = {
+              paneId: pane,
+              sessionId: String(r?.session_id || '').split('~')[0],
+              tab: '',
+              title: '',
+              agent: file.includes('/antigravity-cli/') ? 'agy' : 'claude',
+              status: '',
+              cwd: '',
+              file,
+              kind: 'herdr'
+            };
+          }
+        } catch {}
+      }
+      if (!entry?.file) return { ok: false, reason: 'herdr_pane_not_found' };
+      const turnsMeta: Array<{ id: string; text: string }> = [];
+      const turnsPane = pane || entry.paneId;
+      if (turnsPane) {
+        try {
+          const r = await fetchAlmaApi(`/api/herdr/chat/turns?pane=${encodeURIComponent(turnsPane)}`);
+          // /api/herdr/chat/turns 的 id 已是 Claude uuid 或 agy:${step_index}，无需再加前缀
+          for (const t of r?.turns || []) {
+            if (t?.id != null) turnsMeta.push({ id: String(t.id), text: String(t.text || '') });
+          }
+        } catch {}
+      }
+      const convId = String(entry.sessionId || '').split('~')[0];
+      const agyDb = entry.agent === 'agy' && convId ? readAntigravityDb(entry.file, convId) : null;
+      const parsed = parseHerdrTurnsFromFile(entry.file, {
+        agent: entry.agent,
+        sessionId: convId,
+        turnsMeta,
+        priceBook,
+        agyDb
+      });
+      if (!Array.isArray(parsed)) return { ok: false, reason: 'herdr_parse_failed' };
+      const limit = Math.max(1, Math.min(50, Number(req.limit || 50)));
+      const turns = parsed.slice(0, limit);
+      const sum = (k: string) => turns.reduce((s: number, t: any) => s + Number(t[k] || 0), 0);
+      const durationMs = sum('durationMs');
+      const out = sum('outputTokens');
+      const rawSpeed = durationMs > 0 ? +(out / (durationMs / 1000)).toFixed(1) : null;
+      const totals = {
+        turns: turns.length,
+        inputTokens: sum('inputTokens'),
+        totalInputTokens: sum('totalInputTokens'),
+        outputTokens: out,
+        thinkingTokens: sum('thinkingTokens'),
+        cacheReadTokens: sum('cacheReadTokens'),
+        cacheWriteTokens: sum('cacheWriteTokens'),
+        totalTokens: sum('totalTokens'),
+        cacheHitRate: (() => {
+          const denom = sum('inputTokens') + sum('cacheReadTokens');
+          return denom > 0 ? +((sum('cacheReadTokens') / denom) * 100).toFixed(1) : 0;
+        })(),
+        ttftMs: null,
+        durationMs,
+        avgTokPerSec: rawSpeed !== null && rawSpeed <= 10_000 ? rawSpeed : null,
+        peakTokPerSec: null,
+        peakContextTokens: Math.max(0, ...turns.map((t: any) => Number(t.peakContextTokens || 0))),
+        usd: +sum('usd').toFixed(6),
+        savedUsd: +sum('savedUsd').toFixed(6),
+        unpriced: turns.some((t: any) => t.unpriced),
+        over200k: turns.some((t: any) => t.over200k)
+      };
+      return { ok: true, session: entry, turns, totals };
     },
     'telemetry.markdown': async (input) => {
       const req = input || {};
@@ -666,6 +1405,7 @@ export async function activate(context: any) {
       const worktreeRoots = req.worktreeOnly ? getWorktreeRoots() : [];
       const enabledSources = getEnabledSourcesSet();
       const almaActiveThreads = scanner.getAlmaStats?.()?.activeThreads || [];
+      const activeThreadContext = await fetchActiveThreadContext(currentActiveThreadId);
       const report = buildReport(records, priceBook, {
         ...req,
         worktreeRoots,
@@ -676,6 +1416,7 @@ export async function activate(context: any) {
         scanAntigravity: true,
         activeThreadId: currentActiveThreadId,
         almaActiveThreads,
+        activeThreadContext,
       });
       const { budget } = getCachedTodayMonth();
       return {
@@ -689,33 +1430,7 @@ export async function activate(context: any) {
         activeThreadId: currentActiveThreadId || undefined,
       };
     },
-    'usage.workspace.open': async (input) => {
-      const req = input || {};
-      const cwd = String(req.cwd || '').trim();
-      const lbl = req.project ? (req.branch ? `${req.project} (${req.branch})` : req.project) : '会话目录';
-      if (!cwd) {
-        return { ok: false, reason: '该会话未记录本地工作目录' };
-      }
-      if (existsSync(cwd) && typeof context.ui.openExternal === 'function') {
-        try {
-          await context.ui.openExternal(pathToFileURL(cwd).href);
-          return {
-            ok: true,
-            openedExternal: true,
-            workspaceName: lbl,
-            cwd,
-            message: `已在系统文件管理器打开：${cwd}`,
-          };
-        } catch {}
-      }
-      return {
-        ok: true,
-        workspaceName: lbl,
-        cwd,
-        copiedOnly: true,
-        message: `路径：${cwd}`,
-      };
-    },
+    'usage.workspace.open': createWorkspaceOpenHandler({ context }),
     'usage.breakdown': async (input) => {
       const req = input || {};
       const worktreeRoots = req.worktreeOnly ? getWorktreeRoots() : [];
@@ -888,9 +1603,46 @@ export async function activate(context: any) {
         : { dark: th.name, switchMode: 'dark' as const };
       const res = await themeQueue.enqueue(() => syncInkstoneCustomThemes({ onlyName: th.name, applyPair: pair }));
       if (res?.superseded) return { ok: true, superseded: true, requested: th.name };
-      postEvent('alma.theme.changed', { colorScheme: th.type });
+      const hostTheme = await fetchHostThemeStyle();
+      postEvent('alma.theme.changed', { colorScheme: th.type, themeStyle: hostTheme.style });
       return { ok: true, applied: th.displayName, type: th.type, ...res };
     },
+    'green.status': async () => {
+      if (greenBusy) return { ok: false, busy: true };
+      return getGreenStatus({ apiFetch: fetchAlmaApi });
+    },
+    'green.toggle': async (input) => {
+      if (greenBusy) return { ok: false, busy: true };
+      greenBusy = true;
+      try {
+        return await toggleGreenMode({ enabled: Boolean(input?.enabled) }, { apiFetch: fetchAlmaApi });
+      } finally {
+        greenBusy = false;
+      }
+    },
+    'green.saveConfig': async (input) => {
+      if (greenBusy) return { ok: false, busy: true };
+      greenBusy = true;
+      try {
+        return await saveGreenConfig(input || {}, { apiFetch: fetchAlmaApi });
+      } finally {
+        greenBusy = false;
+      }
+    },
+    'green.saveRestore': async (input) => {
+      if (greenBusy) return { ok: false, busy: true };
+      greenBusy = true;
+      try {
+        return await saveGreenRestore(input || {}, { apiFetch: fetchAlmaApi });
+      } finally {
+        greenBusy = false;
+      }
+    },
+    'watchdog.status': async () => watchdogService.status(),
+    'watchdog.toggle': async (input) => watchdogService.toggle(Boolean(input?.enabled)),
+    'watchdog.runNow': async () => watchdogService.runNow(),
+    'watchdog.saveConfig': async (input) => watchdogService.saveConfig(input),
+    'watchdog.openLog': async () => watchdogService.openLog(),
   };
 
   // 面板消息总线（分键写入 context.storage.local，消除整包读写竞态）
@@ -919,14 +1671,8 @@ export async function activate(context: any) {
           await context.storage.local.set('oh-my-alma.uiState.v1', cleaned);
         }
       }
-      let colorScheme: string | undefined;
-      try {
-        const s = await fetchAlmaApi('/api/settings');
-        const mode = s?.general?.theme;
-        if (mode === 'light') colorScheme = 'light';
-        else if (mode === 'dark' || mode === 'soft-dark') colorScheme = 'dark';
-      } catch {}
-      panel.postMessage({ type: 'init', storage: kv, colorScheme });
+      const hostTheme = await fetchHostThemeStyle();
+      panel.postMessage({ type: 'init', storage: kv, colorScheme: hostTheme.colorScheme, themeStyle: hostTheme.style });
       return;
     }
 
@@ -1051,11 +1797,19 @@ export async function activate(context: any) {
   const subagentDoneSub = context.events.on('chat.subagent.didComplete', () => scheduleChatRefresh(false));
   const threadActSub = context.events.on('thread.activated', (input: any) => {
     const nextId = String(input?.threadId || input?.id || '').trim();
+    lastAlmaActivatedAt = Date.now();
+    void refreshHerdrCatalog();
     if (nextId !== currentActiveThreadId) {
       currentActiveThreadId = nextId;
       invalidateSummaryCache();
       updateStatusBar();
       postEvent('usage.changed', { updatedAt: Date.now() });
+      void fetchActiveThreadContext(nextId).then(() => {
+        if (disposed || currentActiveThreadId !== nextId) return;
+        invalidateSummaryCache();
+        updateStatusBar();
+        postEvent('usage.changed', { updatedAt: Date.now() });
+      });
     }
   });
   const modelsChangeSub = context.events.on('provider.models.transform', () => scheduleChatRefresh(true));
@@ -1068,7 +1822,10 @@ export async function activate(context: any) {
   const themeChangeSub = context.events.on('theme.willChange', (input: any) => {
     const t = String(input?.theme || input?.mode || '');
     const colorScheme = t === 'light' ? 'light' : (t === 'dark' || t === 'soft-dark' ? 'dark' : undefined);
-    setTimeout(() => postEvent('alma.theme.changed', { colorScheme }), 150);
+    setTimeout(async () => {
+      const hostTheme = await fetchHostThemeStyle();
+      postEvent('alma.theme.changed', { colorScheme: hostTheme.colorScheme || colorScheme, themeStyle: hostTheme.style });
+    }, 150);
   });
 
   const settingsSub = context.settings?.onDidChange?.(() => {
@@ -1087,12 +1844,13 @@ export async function activate(context: any) {
   priceBook.setHostPrices(scanner.getAlmaPricingCatalog?.() || {});
   updateStatusBar();
   restartScanTimer();
+  void refreshHerdrCatalog();
   initialScanTimer = setTimeout(() => {
     initialScanTimer = null;
     void runScan(true, false);
   }, 50);
 
-  context.logger?.info?.(`OhMyAlma v1.0.0 activated (cache: ${cacheDir}, cachedRecords: ${scanner.getRecords().length})`);
+  context.logger?.info?.(`OhMyAlma v1.1.0 activated (cache: ${cacheDir}, cachedRecords: ${scanner.getRecords().length})`);
 
   return {
     dispose() {
@@ -1118,7 +1876,6 @@ export async function activate(context: any) {
       quitSub?.dispose?.();
       themeChangeSub?.dispose?.();
       settingsSub?.dispose?.();
-      toolbarBtn?.dispose?.();
       todayItem?.dispose?.();
       waterItem?.dispose?.();
       panel?.dispose?.();

@@ -321,7 +321,10 @@ export function createPriceBook(cacheDir) {
       };
     }
     if (!p) return { usd: 0, savedUsd: 0, unpriced: true, over200k: false, matchKind: 'none', matchedTo: null };
-    const ctx = (turn.inputTokens || 0) + (turn.cacheReadTokens || 0) + (turn.cacheWriteTokens || 0);
+    // 阶梯计价按单次上下文判定；Alma 多步累计 input 不可误套 over200k 高价
+    const ctx = Number(turn.contextTokens) > 0
+      ? Number(turn.contextTokens)
+      : (turn.inputTokens || 0) + (turn.cacheReadTokens || 0) + (turn.cacheWriteTokens || 0);
     const over200k = Boolean(p.over200k && ctx > 200_000);
     const tier = over200k ? p.over200k : p;
     const cwRate = typeof tier.cacheWrite === 'object'

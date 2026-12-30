@@ -29,14 +29,14 @@
       </div>
       <span class="grow"></span>
       <div class="ph-actions">
-        <select class="ref-sel" id="refSel" title="自动刷新间隔" aria-label="自动刷新间隔">
+        <span class="sel-wrap"><select class="ref-sel" id="refSel" title="自动刷新间隔" aria-label="自动刷新间隔">
           <option value="0">手动</option>
           <option value="10">10s</option>
           <option value="30">30s</option>
           <option value="60" selected>1m</option>
           <option value="300">5m</option>
           <option value="900">15m</option>
-        </select>
+        </select></span>
         <button type="button" class="ib" id="refBtn" title="立即刷新" aria-label="立即刷新"></button>
         <button type="button" class="ib" id="wideBtn" title="切换宽屏模式" aria-label="切换宽屏模式"></button>
         <button type="button" class="ib" id="gearBtn" title="设置" aria-label="设置"></button>
@@ -50,6 +50,7 @@
           <div class="vswitch" id="viewTabs" role="tablist" aria-label="主导航">
             <button type="button" role="tab" data-tab="overview" class="active" data-i18n="tabOverview">概览</button>
             <button type="button" role="tab" data-tab="monitor" data-i18n="tabMonitor">实时</button>
+            <button type="button" role="tab" data-tab="modes" data-i18n="tabModes">功能</button>
           </div>
 
           <div class="ov-only-ctrl">
@@ -69,7 +70,7 @@
                 </div>
                 <div class="pop-sec">
                   <label class="pop-lbl" for="selProvider">来源</label>
-                  <select class="pop-sel" id="selProvider"></select>
+                  <span class="sel-wrap sel-wrap-block"><select class="pop-sel" id="selProvider"></select></span>
                 </div>
                 <div class="pop-sec">
                   <div class="pop-lbl"><span>模型</span></div>
@@ -147,11 +148,12 @@
 
         <!-- Token Composition Bar -->
         <div class="card comp-card has-accent" style="--ka:var(--c-tokens)">
-          <div class="comp-hd"><span class="sec-title-wrap"><span class="sec-ico js-ico-sec" data-ico="tokens"></span><b class="sec-title" data-i18n="secComp">Token 构成</b></span><span class="mono muted" id="compTotal"></span></div>
+          <div class="comp-hd"><span class="sec-title-wrap"><span class="sec-ico js-ico-sec" data-ico="composition"></span><b class="sec-title" data-i18n="secComp">Token 构成</b></span><span class="mono muted" id="compTotal"></span></div>
           <div class="comp-track" id="compTrack"></div>
           <div class="comp-legend" id="compLegend"></div>
         </div>
 
+        <div class="ov-split">
         <!-- Usage Trend Stacked Chart -->
         <div class="card has-accent" style="--ka:var(--c-requests)">
           <div class="chd">
@@ -185,6 +187,7 @@
           </div>
           <div class="rank-list" id="rankList"></div>
         </div>
+        </div>
 
         <!-- 26-Week Activity Heatmap -->
         <div class="card has-accent" style="--ka:var(--c-cost)">
@@ -197,7 +200,7 @@
             <div class="heatmap-inner">
               <div class="hm-months" id="heatmapMonths"></div>
               <div class="hm-body">
-                <div class="hm-days"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span></span></div>
+                <div class="hm-days"><span data-i18n="hmMon">一</span><span></span><span data-i18n="hmWed">三</span><span></span><span data-i18n="hmFri">五</span><span></span><span></span></div>
                 <div class="hm-grid" id="heatmapGrid"></div>
               </div>
             </div>
@@ -219,15 +222,13 @@
             <button type="button" data-sub="requests" data-i18n="subRequests">请求明细</button>
           </div>
           <span class="grow"></span>
-          <div class="seg-sm font-seg" id="fontScaleTabs" title="字号调节" aria-label="字号调节">
-            <button type="button" data-fs="0.9">A-</button>
-            <button type="button" data-fs="1" class="active">A</button>
-            <button type="button" data-fs="1.1">A+</button>
-          </div>
         </div>
-        <div id="monRatePane" style="display:flex;flex-direction:column;gap:8px"></div>
-        <div id="monReqPane" style="display:none;flex-direction:column;gap:8px"></div>
+        <div id="monRatePane" style="display:flex;flex-direction:column;gap:10px"></div>
+        <div id="monReqPane" style="display:none;flex-direction:column;gap:10px"></div>
       </section>
+
+      <!-- Primary View 3: Functions (Green Energy-Saving Mode + Room Watchdog) -->
+      <section class="view-pane" id="view-modes" aria-label="功能"></section>
 
       <footer class="panel-foot">
         <button type="button" class="btn btn-sm" id="exportCsvBtn" data-i18n="exportCsv">导出 CSV</button>

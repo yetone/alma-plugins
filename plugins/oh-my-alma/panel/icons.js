@@ -1,38 +1,29 @@
 /* OhMyAlma — Brand & UI SVG Icons */
 (function () {
   const UI_SVG = {
-    brand: `<svg viewBox="0 0 128 128" fill="none" aria-hidden="true">
-      <defs>
-        <radialGradient id="omtB1" cx="24%" cy="22%" r="62%"><stop offset="0%" stop-color="#7CA6E8" stop-opacity="0.9"/><stop offset="100%" stop-color="#7CA6E8" stop-opacity="0"/></radialGradient>
-        <radialGradient id="omtB2" cx="80%" cy="24%" r="60%"><stop offset="0%" stop-color="#7ED0B0" stop-opacity="0.88"/><stop offset="100%" stop-color="#7ED0B0" stop-opacity="0"/></radialGradient>
-        <radialGradient id="omtB3" cx="82%" cy="82%" r="64%"><stop offset="0%" stop-color="#B59EE0" stop-opacity="0.9"/><stop offset="100%" stop-color="#B59EE0" stop-opacity="0"/></radialGradient>
-        <clipPath id="omtSq"><rect x="4" y="4" width="120" height="120" rx="30"/></clipPath>
-      </defs>
-      <g clip-path="url(#omtSq)">
-        <rect x="4" y="4" width="120" height="120" fill="#F4F8FD"/>
-        <rect x="4" y="4" width="120" height="120" fill="url(#omtB1)"/>
-        <rect x="4" y="4" width="120" height="120" fill="url(#omtB2)"/>
-        <rect x="4" y="4" width="120" height="120" fill="url(#omtB3)"/>
-      </g>
-      <circle cx="64" cy="64" r="30" stroke="#FFFFFF" stroke-width="9" stroke-opacity="0.92"/>
-      <path d="M24 80 C38 66, 46 66, 56 76 C66 82, 69 52, 74 52 C80 52, 84 68, 92 66 C98 64, 102 58, 106 54" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round" fill="none"/>
-      <circle cx="74" cy="52" r="8" fill="#F2A798"/>
+    brand: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3.34 19a10 10 0 1 1 17.32 0"/>
+      <path d="M6.2 14h2.2l2-3.4 3.2 6.8 2-3.4h2.2"/>
     </svg>`,
-    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/></svg>',
-    wide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
-    gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
-    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-    filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
-    alert: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
-    chevron: '<svg class="ico chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
-    external: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><polyline points="7 7 17 7 17 17"/></svg>',
-    search: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
-    tokens: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>',
-    cost: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.8 9.2a2.6 2.6 0 0 0-2.8-1.7c-1.5 0-2.5.8-2.5 2s1 1.8 2.5 2.1 2.7.9 2.7 2.2-1.1 2.2-2.7 2.2a2.8 2.8 0 0 1-2.9-1.8"/><line x1="12" y1="6.2" x2="12" y2="7.5"/><line x1="12" y1="16" x2="12" y2="17.8"/></svg>',
-    requests: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 20 9 4 6 12 2 12"/></svg>',
-    cache: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
-    trend: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
-    heatmap: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>',
+    wide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/></svg>',
+    alert: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+    chevron: '<svg class="ico chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    external: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+    search: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+    tokens: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v5.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V5.5"/><path d="M4.5 11v5.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V11"/></svg>',
+    cost: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    requests: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>',
+    cache: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>',
+    composition: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></svg>',
+    trend: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg>',
+    heatmap: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect width="7.5" height="7.5" x="3.25" y="3.25" rx="1.6" opacity="0.28"/><rect width="7.5" height="7.5" x="13.25" y="3.25" rx="1.6" opacity="0.58"/><rect width="7.5" height="7.5" x="3.25" y="13.25" rx="1.6" opacity="0.58"/><rect width="7.5" height="7.5" x="13.25" y="13.25" rx="1.6"/></svg>',
+    power: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>',
+    radar: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/><path d="M17 12a5 5 0 1 1-5-5"/><path d="M12 12l6.5-6.5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
+    play: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
   };
 
   const BRAND_SVG = {
@@ -45,23 +36,27 @@
     minimax: '<svg class="bico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16V9.5a2.5 2.5 0 0 1 4.6-1.3L12 14.5l4.4-6.3A2.5 2.5 0 0 1 21 9.5V16"/><circle cx="12" cy="18.5" r="1.5" fill="currentColor" stroke="none"/></svg>',
     qwen: '<svg class="bico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.5 20.5 7.25 20.5 16.75 12 21.5 3.5 16.75 3.5 7.25"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg>',
     xai: '<svg class="bico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.469 8.776L16.512 23h-4.464L2.005 8.776H6.47zm-.004 7.9l2.233 3.164L6.467 23H2l4.465-6.324zM22 2.582V23h-3.659V7.764L22 2.582zM22 1l-9.952 14.095-2.233-3.163L17.533 1H22z"/></svg>',
-    folder: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
-    chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    folder: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+    chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     branch: '<svg style="width:9px;height:9px;vertical-align:-1px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
-    server: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="8" x="2" y="3" rx="2" ry="2"/><rect width="20" height="8" x="2" y="13" rx="2" ry="2"/><line x1="6" x2="6.01" y1="7" y2="7"/><line x1="6" x2="6.01" y1="17" y2="17"/></svg>',
-    cpu: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>'
+    server: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="8" x="2" y="3" rx="2" ry="2"/><rect width="20" height="8" x="2" y="13" rx="2" ry="2"/><line x1="6" x2="6.01" y1="7" y2="7"/><line x1="6" x2="6.01" y1="17" y2="17"/></svg>',
+    cpu: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>'
   };
 
-  const PALETTE_LIGHT = ['#EA580C', '#7C3AED', '#059669', '#0284C7', '#2563EB', '#DB2777', '#D97706', '#64748B'];
-  const PALETTE_DARK = ['#FB923C', '#A78BFA', '#34D399', '#38BDF8', '#60A5FA', '#F472B6', '#FBBF24', '#94A3B8'];
+  // 明暗两套 8 色低饱和多色相色板（OKLCH C≈0.09，色相 45° 等距 + 明暗双档交错）
+  // 浅色 P0..P7：赭红/琥珀/苔橄榄/玉绿/青碧/晴蓝/紫苏/胭脂；pairwise ΔE76 ≥ 25.07
+  const PALETTE_LIGHT = ['#904D49', '#AC7F49', '#626927', '#549A76', '#00717C', '#5E8DBE', '#675891', '#AE739A'];
+  const PALETTE_DARK = ['#CA827C', '#EABA83', '#969F5D', '#8FD7B0', '#49A8B3', '#97C9FD', '#9C8DCA', '#ECAED7'];
+  // 暖冷交替 + 明度严格交错的系列阶梯，保证任意子集 pairwise ΔE76 ≥ 25
+  const SERIES_ORDER = [0, 5, 2, 7, 4, 1, 6, 3];
   const SRC_COLORS = {
-    all: '#6366F1',
-    alma: '#0D9488',
-    claude: '#EA580C',
-    antigravity: '#0284C7',
-    codex: '#059669',
-    gemini: '#7C3AED',
-    pi: '#DB2777'
+    all: '#675891',
+    alma: '#00717C',
+    claude: '#904D49',
+    antigravity: '#AC7F49',
+    codex: '#626927',
+    gemini: '#675891',
+    pi: '#AE739A'
   };
   const SRC_LABELS = {
     all: { zh: '全部', en: 'All' },
@@ -77,6 +72,13 @@
     return document.documentElement.classList.contains('dark');
   }
 
+  // 当前主题 8 色低饱和多色相色板，按索引取色（供无品牌语义的桶/项目/会话稳定分色）
+  function paletteColor(idx, darkOverride) {
+    const pal = (darkOverride === undefined ? isDark() : darkOverride) ? PALETTE_DARK : PALETTE_LIGHT;
+    const i = ((Number(idx) || 0) % pal.length + pal.length) % pal.length;
+    return pal[i];
+  }
+
   function getBrandMeta(kind, rawName, fallbackIdx) {
     const key = String(rawName || '').toLowerCase();
     const pal = isDark() ? PALETTE_DARK : PALETTE_LIGHT;
@@ -84,43 +86,76 @@
     if (kind === 'project') return { color: fallback, svg: BRAND_SVG.folder };
     if (kind === 'session') return { color: fallback, svg: BRAND_SVG.chat };
     if (key === 'alma' || key.startsWith('alma ')) {
-      return { color: isDark() ? '#2DD4BF' : '#0D9488', svg: BRAND_SVG.alma };
+      return { color: isDark() ? '#49A8B3' : '#00717C', svg: BRAND_SVG.alma };
     }
     if (key.includes('claude') || key.includes('anthropic') || key.includes('sonnet') || key.includes('opus') || key.includes('haiku')) {
-      return { color: isDark() ? '#FB923C' : '#EA580C', svg: BRAND_SVG.claude };
+      return { color: isDark() ? '#CA827C' : '#904D49', svg: BRAND_SVG.claude };
     }
     if (key.includes('antigravity') || key.includes('agy')) {
-      return { color: isDark() ? '#38BDF8' : '#0284C7', svg: BRAND_SVG.antigravity };
+      return { color: isDark() ? '#EABA83' : '#AC7F49', svg: BRAND_SVG.antigravity };
     }
     if (key.includes('codex') || key.includes('openai') || key.includes('gpt') || key.startsWith('o1') || key.startsWith('o3') || key.startsWith('o4')) {
-      return { color: isDark() ? '#34D399' : '#059669', svg: BRAND_SVG.codex };
+      return { color: isDark() ? '#969F5D' : '#626927', svg: BRAND_SVG.codex };
     }
     if (key.includes('gemini') || key.includes('google')) {
-      return { color: isDark() ? '#A78BFA' : '#7C3AED', svg: BRAND_SVG.gemini };
+      return { color: isDark() ? '#9C8DCA' : '#675891', svg: BRAND_SVG.gemini };
     }
-    if (key.includes('deepseek')) return { color: isDark() ? '#60A5FA' : '#2563EB', svg: BRAND_SVG.deepseek };
-    if (key.includes('minimax')) return { color: isDark() ? '#F472B6' : '#DB2777', svg: BRAND_SVG.minimax };
-    if (key.includes('qwen')) return { color: isDark() ? '#A78BFA' : '#6D28D9', svg: BRAND_SVG.qwen };
-    if (key.includes('grok') || key.includes('xai')) return { color: isDark() ? '#E2E8F0' : '#0F172A', svg: BRAND_SVG.xai };
+    if (key.includes('deepseek')) return { color: isDark() ? '#97C9FD' : '#5E8DBE', svg: BRAND_SVG.deepseek };
+    if (key.includes('minimax')) return { color: isDark() ? '#ECAED7' : '#AE739A', svg: BRAND_SVG.minimax };
+    if (key.includes('qwen')) return { color: isDark() ? '#9C8DCA' : '#675891', svg: BRAND_SVG.qwen };
+    if (key.includes('grok') || key.includes('xai')) return { color: isDark() ? '#8FD7B0' : '#549A76', svg: BRAND_SVG.xai };
     if (key === 'pi') {
       return { color: SRC_COLORS[key] || fallback, svg: BRAND_SVG.cpu };
     }
     return { color: fallback, svg: BRAND_SVG.cpu };
   }
 
+  // CIE Lab 色差：用于避免一屏出现多个几乎相同的蓝紫色系列
+  const _labCache = {};
+  function hexToLab(hex) {
+    if (_labCache[hex]) return _labCache[hex];
+    const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return null;
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(m[1].slice(i - 1, i + 1), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+    const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+    return (_labCache[hex] = [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))]);
+  }
+
+  function labDeltaE(a, b) {
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  }
+
+  const MIN_SERIES_DELTA_E = 25;
+
+  // FNV-1a 32-bit：按首键稳定旋转阶梯起点，避免同族模型全挤在同一品牌色
+  function fnv1a(str) {
+    let h = 0x811c9dc5;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  }
+
   function assignSeriesColors(kind, keys) {
     const pal = isDark() ? PALETTE_DARK : PALETTE_LIGHT;
-    const used = new Set();
+    const offset = keys.length ? fnv1a(keys[0]) % SERIES_ORDER.length : 0;
     return keys.map((k, i) => {
-      let c = getBrandMeta(kind, k, i).color;
-      if (used.has(c)) {
-        const alt = pal.find(p => !used.has(p));
-        if (alt) c = alt;
+      if (kind === 'source') {
+        // 仅来源维度保留品牌语义色（各品牌已迁至不同色槽）
+        return getBrandMeta(kind, k, i).color;
       }
-      used.add(c);
-      return c;
+      return pal[SERIES_ORDER[(offset + i) % SERIES_ORDER.length]];
     });
   }
 
-  window.OMT_ICONS = { UI_SVG, BRAND_SVG, SRC_COLORS, SRC_LABELS, getBrandMeta, assignSeriesColors };
+  window.OMT_ICONS = {
+    UI_SVG, BRAND_SVG, SRC_COLORS, SRC_LABELS, PALETTE_LIGHT, PALETTE_DARK,
+    SERIES_ORDER, MIN_SERIES_DELTA_E, fnv1a, getBrandMeta, assignSeriesColors, paletteColor
+  };
 })();
