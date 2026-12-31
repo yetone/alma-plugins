@@ -394,7 +394,7 @@ async function layer(c, send, scan, items, api, root, sharp, dir) {
     });
     return job;
   }
-  await wallpaper(false).catch(() => {});
+  await wallpaper(!!pref.on).catch(() => {});
   let request = 0;
   async function run2(id, eco = pref.eco === true) {
     cancel();
@@ -561,8 +561,15 @@ async function layer(c, send, scan, items, api, root, sharp, dir) {
 `);
     await local.set("layer2", pref);
   };
-  if (pref.on)
-    run2(pref.id).catch((e) => report(e.message || "动态层不可用，保留静态主题"));
+  if (pref.on) {
+    const resume = run2(pref.id), attempt = request;
+    resume.catch(async (e) => {
+      if (closed || request !== attempt || child)
+        return;
+      await wallpaper(false).catch(() => {});
+      report(e.message || "动态层不可用，保留静态主题");
+    });
+  }
   return { zones, reading, interrupt: () => {
     request++;
     cancel();
@@ -573,7 +580,7 @@ async function layer(c, send, scan, items, api, root, sharp, dir) {
     cancel();
     stop();
     await zoneQueue;
-    await wallpaper(false).catch(() => {});
+    await pending;
   } };
 }
 
@@ -712,11 +719,6 @@ async function activate(c) {
         fresh.set(it.id, it);
       } catch {}
     }
-    const src = path6.join(folder, "source.jpg"), prior = path6.join(folder, "gallery-original.jpg");
-    if (await fs6.stat(prior).catch(() => null))
-      fresh.set("saved", { id: "saved", title: "原来的静态背景", cover: prior });
-    else if (await fs6.stat(src).catch(() => null))
-      fresh.set("saved", { id: "saved", title: "原来的静态背景", cover: src });
     if (root)
       for (const id of (await fs6.readdir(root).catch(() => [])).filter((x) => /^\d+$/.test(x))) {
         try {
@@ -849,7 +851,7 @@ async function activate(c) {
   let closed = false, picking = false, serial = 0, queue = Promise.resolve();
   const snapshot = () => [...items.values()].map(({ id, title, video, local: local2 }) => ({ id, title, play: !!video, local: !!local2 }));
   async function updateList() {
-    send({ kind: "list", list: snapshot(), opts: { ...await local.get("options", defaults), mode: (await api("settings")).general.theme }, current: await local.get("currentPicture", "saved") });
+    send({ kind: "list", list: snapshot(), opts: { ...await local.get("options", defaults), mode: (await api("settings")).general.theme }, current: await local.get("currentPicture", "") });
   }
   async function remember(file) {
     const entry = await media(file);
@@ -895,12 +897,6 @@ async function activate(c) {
       if (it.video) {
         await fx.run(it.id, m.eco === true);
       } else {
-        const saved = items.get("saved");
-        if (saved?.cover === path6.join(folder, "source.jpg")) {
-          const prior = path6.join(folder, "gallery-original.jpg");
-          await fs6.copyFile(saved.cover, prior, 1);
-          saved.cover = prior;
-        }
         const frame = it.cover ? await sharp(it.cover, { limitInputPixels: 40000000 }).rotate().resize(2560, 1600, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 95 }).toBuffer() : undefined;
         if (job !== serial)
           return;

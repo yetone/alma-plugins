@@ -133,7 +133,7 @@ alma.onMessage(m=>{
  $('background').checked=m.pref.background!==false;$('state').textContent=m.text;$('alpha').value=m.pref.alpha;$('soft').value=m.pref.soft;tune();paint();return
  }
  if(m.kind==='list'){
- const cached=new Map(list.filter(x=>x.thumb).map(x=>[x.id,x.thumb]));list=m.list;for(const x of list)x.thumb=cached.get(x.id);picture=list.some(x=>x.id===m.current)?m.current:list.some(x=>x.id==='saved')?'saved':'aurora'
+ const cached=new Map(list.filter(x=>x.thumb).map(x=>[x.id,x.thumb]));list=m.list;for(const x of list)x.thumb=cached.get(x.id);picture=list.some(x=>x.id===m.current)?m.current:'aurora'
  if(!video)id=picture;for(const k of ['tone','blur','mode'])$(k).value=m.opts[k];adjust();render()
  }
  if(m.kind==='chosen'){id=m.id;pending='';dirty=false;paint()}

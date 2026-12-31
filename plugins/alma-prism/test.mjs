@@ -33,7 +33,9 @@ global.fetch=async(url,options)=>{
  return Response.json(url.endsWith('/settings')?settings:[])
 }
 const map=new Map([['gallery',[img,...videos]]])
-const plugin=await activate({extensionPath,storagePath,logger:{info:()=>{}},storage:{local:{get:async(k,d)=>map.get(k)??d,set:async(k,v)=>map.set(k,v),delete:async k=>map.delete(k)}},ui:{createToolbarButton:()=>null,createPanel:({html})=>{new Function([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]).join('\n'));return {postMessage:m=>sent.push(m),onMessage:f=>{handle=f},dispose(){}}}},commands:{register:(id,fn)=>{commands.set(id,fn)}}})
+const boot=()=>activate({extensionPath,storagePath,logger:{info:()=>{}},storage:{local:{get:async(k,d)=>map.get(k)??d,set:async(k,v)=>map.set(k,v),delete:async k=>map.delete(k)}},ui:{createToolbarButton:()=>null,createPanel:({html})=>{new Function([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]).join('\n'));return {postMessage:m=>sent.push(m),onMessage:f=>{handle=f},dispose(){}}}},commands:{register:(id,fn)=>{commands.set(id,fn)}}})
+await fs.copyFile(img,path.join(storagePath,'gallery-original.jpg'))
+let plugin=await boot()
 const manifest=JSON.parse(await fs.readFile('manifest.json','utf8'))
 assert.deepEqual([...commands.keys()].sort(),manifest.contributes.commands.map(x=>x.id).sort())
 await handle({type:'ready'})
@@ -59,7 +61,7 @@ assert.equal(sent.at(-1).undo,false)
 console.log('native OK')
 const vids=list.filter(x=>x.play),pic=list.find(x=>x.local&&!x.play)
 console.log('gallery',list.length,'videos',vids.length)
-assert(vids.length===3&&list.every(x=>x.play||x.local||['saved','aurora'].includes(x.id)))
+assert(vids.length===3&&list.every(x=>x.play||x.local||['aurora'].includes(x.id)))
 const click=x=>handle({type:'choose',id:x.id,eco:false})
 await click(pic)
 assert.equal(map.get('currentPicture'),pic.id)
@@ -68,6 +70,25 @@ await click(vids[0])
 await new Promise(r=>setTimeout(r,100))
 assert.equal(settings.themeConfig.styles['custom:alma-prism-night'].background,'')
 const original=map.get('pausedWallpaper')['custom:alma-prism-night']
+const writes=[]
+const fetchMock=global.fetch
+global.fetch=async(url,options)=>{
+ const res=await fetchMock(url,options)
+ if(options?.body&&url.endsWith('/settings'))writes.push(settings.themeConfig.styles['custom:alma-prism-night'].background)
+ return res
+}
+const waitFor=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}assert.fail('timeout')}
+for(let i=0;i<3;i++){
+ const n=played.length
+ await plugin.dispose()
+ assert.equal(settings.themeConfig.styles['custom:alma-prism-night'].background,'')
+ plugin=await boot()
+ await waitFor(()=>played.length>n)
+ await new Promise(r=>setTimeout(r,50))
+ assert.equal(map.get('pausedWallpaper')['custom:alma-prism-night'],original)
+}
+assert(!writes.includes(original))
+console.log('3 reloads, no static writes PASS')
 await handle({type:'reading',value:true})
 const bg=()=>settings.themeConfig.styles['custom:alma-prism-night'].background
 assert.match(bg(),/reading-[01].jpg$/)
@@ -99,6 +120,15 @@ await Promise.all([click(pic),click(vids[1]),click(vids[2])])
 assert.equal(played.at(-1),videos[2])
 await handle({type:'layerOff'})
 assert.deepEqual(sent.filter(x=>x.kind==='error'),[])
+const fallback=bg()
+await click(vids[0])
+await waitFor(()=>bg()==='')
+await plugin.dispose()
+map.set('layer2',{...map.get('layer2'),id:'missing-video'})
+plugin=await boot()
+await waitFor(()=>bg()===fallback&&!map.has('pausedWallpaper'))
+await handle({type:'layerOff'})
+console.log('missing video fallback PASS')
 settings.themeConfig.styles.external={background:'keep.jpg'}
 await handle({type:'restore'})
 assert.equal(settings.themeConfig.styles.external.background,'keep.jpg')

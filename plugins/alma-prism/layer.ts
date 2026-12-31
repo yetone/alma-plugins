@@ -111,7 +111,8 @@ export async function layer(c:any,send:any,scan:any,items:any,api:any,root:strin
  pending=job.catch(()=>{report('背景切换失败，请点击关闭动态层重试')})
  return job
  }
- await wallpaper(false).catch(()=>{})
+ // Suspend before scanning or transcoding, including upgrades from older versions.
+ await wallpaper(!!pref.on).catch(()=>{})
  let request=0
  async function run(id:string,eco=pref.eco===true){
  cancel()
@@ -183,6 +184,13 @@ export async function layer(c:any,send:any,scan:any,items:any,api:any,root:strin
  }
  const off=async()=>{request++;cancel();stop();current="";pref.on=false;await wallpaper(false);await local.set('layer2',pref);report('动态层已关闭')}
  const tune=async(m:any)=>{pref.alpha=Math.min(24,Math.max(1,Math.round(+m.alpha||1)));pref.soft=Math.min(14,Math.max(0,Math.round(+m.soft||0)));if(typeof m.background==='boolean')pref.background=m.background;child?.stdin.write(pref.alpha+' '+pref.soft+' '+(pref.background?'1':'0')+'\n');await local.set('layer2',pref)}
- if(pref.on)run(pref.id).catch((e:any)=>report(e.message||'动态层不可用，保留静态主题'))
- return {zones,reading,interrupt:()=>{request++;cancel()},layout,run,off,tune,report,state:()=>({status,tracking,confirmed,levels,zoneAck,reading:readMode,readAck:!!child&&readAck,frame:!!child&&!!frame,running:!!child,eco:pref.eco,preparing,background:pref.background}),close:async()=>{closed=true;revision++;request++;cancel();stop();await zoneQueue;await wallpaper(false).catch(()=>{})}}
+ if(pref.on){
+   const resume=run(pref.id), attempt=request
+   resume.catch(async(e:any)=>{
+     if(closed||request!==attempt||child)return
+     await wallpaper(false).catch(()=>{})
+     report(e.message||'动态层不可用，保留静态主题')
+   })
+ }
+ return {zones,reading,interrupt:()=>{request++;cancel()},layout,run,off,tune,report,state:()=>({status,tracking,confirmed,levels,zoneAck,reading:readMode,readAck:!!child&&readAck,frame:!!child&&!!frame,running:!!child,eco:pref.eco,preparing,background:pref.background}),close:async()=>{closed=true;revision++;request++;cancel();stop();await zoneQueue;await pending}}
 }

@@ -55,9 +55,6 @@ export async function activate(c:any){
  const fresh=new Map<string,any>()
  fresh.set('aurora',{id:'aurora',title:'极光 · 内置背景'})
  for(const file of await local.get('gallery',[])){try{const it=await media(file);fresh.set(it.id,it)}catch{}}
- const src=path.join(folder,'source.jpg'),prior=path.join(folder,'gallery-original.jpg')
- if(await fs.stat(prior).catch(()=>null))fresh.set('saved',{id:'saved',title:'原来的静态背景',cover:prior})
- else if(await fs.stat(src).catch(()=>null))fresh.set('saved',{id:'saved',title:'原来的静态背景',cover:src})
  if(root)for(const id of (await fs.readdir(root).catch(()=>[])).filter(x=>/^\d+$/.test(x))){
  try{
  const dir=path.join(root,id),p=JSON.parse((await fs.readFile(path.join(dir,'project.json'),'utf8')).replace(/^\uFEFF/,''))
@@ -131,7 +128,7 @@ export async function activate(c:any){
  await saveAppearance(old)
  await api('settings',{general:{theme:mode},themeConfig:{darkTheme:ids[0],lightTheme:ids[1],pluginThemeId:null,styles}})
  await local.set('options',{mode,blur,tone,reset:!!opts.reset,...normalizeSurfaces({...opts,depth})})
- // Keep the last image available in the gallery.
+ // Preserve backgrounds needed for undo.
  const protectedFiles=new Set(Object.values((await local.get('before',null))?.themeConfig?.styles||{}).map((s:any)=>s.background))
  for(const f of await fs.readdir(folder))if(!protectedFiles.has(path.join(folder,f))&&/^prism-\d+-[01]\.jpg$/.test(f)&&!f.startsWith('prism-'+ver+'-'))await fs.unlink(path.join(folder,f)).catch(()=>{})
  return {applied:true,mode,records:records.length}
@@ -151,7 +148,7 @@ export async function activate(c:any){
  let closed=false,picking=false,serial=0,queue=Promise.resolve()
  const snapshot=()=>[...items.values()].map(({id,title,video,local})=>({id,title,play:!!video,local:!!local}))
  async function updateList(){
-   send({kind:'list',list:snapshot(),opts:{...await local.get('options',defaults),mode:(await api('settings')).general.theme},current:await local.get('currentPicture','saved')})
+   send({kind:'list',list:snapshot(),opts:{...await local.get('options',defaults),mode:(await api('settings')).general.theme},current:await local.get('currentPicture','')})
  }
  async function remember(file:string){
    const entry=await media(file)
@@ -181,12 +178,6 @@ export async function activate(c:any){
      if(it.video){
        await fx.run(it.id,m.eco===true)
      }else{
-       const saved=items.get('saved')
-       if(saved?.cover===path.join(folder,'source.jpg')){
-         const prior=path.join(folder,'gallery-original.jpg')
-         await fs.copyFile(saved.cover,prior,1)
-         saved.cover=prior
-       }
        const frame=it.cover?await sharp(it.cover,{limitInputPixels:40000000}).rotate().resize(2560,1600,{fit:'inside',withoutEnlargement:true}).jpeg({quality:95}).toBuffer():undefined
        if(job!==serial)return
        const opts=await local.get('options',defaults)

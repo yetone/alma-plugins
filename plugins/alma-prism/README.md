@@ -1,6 +1,6 @@
 # Alma Wallpaper · 棱镜
 
-**Windows x64 · 3.0.0-beta.9 · MIT · SsiTuT**　[English](#english)
+**Windows x64 · 3.0.0-beta.10 · MIT · SsiTuT**　[English](#english)
 
 用本地图片设置聊天背景，或在整个 Alma 窗口播放 MP4。可以分别调节左栏、聊天区和右栏的强度。视频由透明窗口叠加，强度过高会给文字染色。想看清文字，可以开启清晰阅读，让聊天区显示静帧，两侧继续播放。
 
@@ -8,9 +8,11 @@
 
 上图为真实面板在隔离浏览器中的截图，使用模拟图库和布局接口。插件界面为中文。
 
+自动续播时，重载插件会保持静态背景隐藏。直接禁用插件可能保留空白背景或阅读帧，需要恢复静态壁纸时请先停止动态层。图库不再自动展示旧背景缓存，原文件保留。
+
 ## 安装与试用
 
-1. 使用 Windows x64 桌面版 Alma 0.4.x。本版在 0.4.3219 环境测试。需要系统 .NET Framework 4.x、WPF 和视频解码器。播放器未签名，请先核对来源或自行编译。
+1. 使用 Windows x64 桌面版 Alma 0.4.x。本版在 0.4.3220 环境测试。需要系统 .NET Framework 4.x、WPF 和视频解码器。播放器未签名，请先核对来源或自行编译。
 2. 升级前停止动态层，点「还原左栏」（如调过栏宽）和「还原外观」，禁用旧版，备份旧目录到插件目录外。
 3. 手动安装时解压 ZIP，将含 manifest.json 的文件夹放到 `%USERPROFILE%\.config\alma\plugins\alma-prism`。确认 main.js、PrismLayer.exe 和两个 HTML 文件直接位于该目录。
 4. 在 Alma 插件设置中刷新并启用 Alma Prism · 棱镜。点击输入栏三角图标，先选「极光」应用双主题，再点「本地文件」选图片或 MP4。可通过「停止棱镜动态层」命令停止视频。
@@ -31,6 +33,8 @@
 使用 Alma 自带的 Node 24 在插件目录运行 `node test.mjs "本地短片.mp4"`，选择小型可解码测试片，需要 FFmpeg。该测试模拟 Alma API、Steam 缺失及播放器事件，实际生成图片和静帧。仅在独立测试进程运行。测试不等同于多机器市场安装验证。
 
 ## English
+
+Stop video before disabling Prism to restore the still wallpaper. Reload keeps it suspended for automatic playback. Legacy cached pictures are no longer listed automatically.
 
 Alma Prism adds local pictures, MP4 overlays, per-column controls and a reading mode to Alma 0.4.x on Windows x64. The UI is Chinese. Video sits above the app and can tint text. Reading mode uses a still in the chat area. Steam is optional.
 
