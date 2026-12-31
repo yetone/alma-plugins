@@ -1,0 +1,146 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;background:var(--alma-background,#10121a);color:var(--alma-foreground,#eef2ff);font:13px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;padding:16px}header,section,footer,.row{display:flex;align-items:center;gap:9px;justify-content:space-between}header{margin-bottom:14px}strong{font-size:17px}small,#msg{font-size:11px;opacity:.8}button,select,input[type=search],.file{font:inherit;color:inherit;background:color-mix(in srgb,currentColor 7%,transparent);border:1px solid #8599bd42;border-radius:9px;padding:7px 10px;cursor:pointer}option{background:var(--alma-background,#10121a)}button:hover,.file:hover{border-color:#669df6}#stage{height:215px;position:relative;overflow:hidden;border-radius:18px;background:linear-gradient(135deg,#101633,#4954a1,#16133b);color:white;isolation:isolate}#stage img,#stage video{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;z-index:-2}#stage:after{content:"";position:absolute;inset:0;background:#0e0e11;opacity:var(--veil,.15);z-index:-1}.glass{position:absolute;left:13px;right:13px;bottom:13px;padding:13px;border:1px solid #ffffff38;background:rgba(22,28,50,var(--glass,.45));backdrop-filter:blur(var(--blur,4px));border-radius:15px;box-shadow:0 6px 30px #08082135}#title{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}#play{background:#1319268c;color:#fff;position:absolute;right:12px;top:12px}section{margin:13px 0;flex-wrap:wrap}.row{margin:9px 0}.row input{min-width:40px;flex:1;accent-color:#669df6}output{width:36px;text-align:right;font-variant-numeric:tabular-nums}footer{position:sticky;bottom:0;background:var(--alma-background,#10121a);padding:10px 0;z-index:3}#apply{background:#669df6;color:#081229;font-weight:bold;flex:1}#grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));margin:10px 0}#grid button{padding:0;overflow:hidden;text-align:left}#grid img{width:100%;aspect-ratio:1.65;object-fit:cover;background:#7886bc20;display:block}#grid span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:6px;font-size:11px}#grid .active{outline:2px solid #669df6}#search{width:100%;cursor:text}#msg{min-height:22px;overflow-wrap:anywhere}button:disabled{opacity:.5}
+
+#grid button{position:relative;border-radius:12px;min-width:0}#grid img{display:block}#grid .active{outline:2px solid #78adff;outline-offset:1px}#grid .active:after{content:"✓";position:absolute;top:5px;right:5px;background:#c2dcff;color:#112244;border-radius:50%;width:20px;text-align:center}#grid button:hover{transform:translateY(-1px)}#grid .aurora{background:linear-gradient(135deg,#101633,#4954a1,#16133b)}#msg{padding:6px 0;font-size:12px}#pick{background:#b6d2ff;color:#162543;font-weight:bold}#state{display:block;margin-top:4px}#galleryBox{max-height:44vh;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;overflow-anchor:none;padding:3px;scrollbar-width:thin}#count{font-variant-numeric:tabular-nums}#frameTime{width:68px;color:inherit;background:transparent;border:1px solid #7893b780;border-radius:6px;padding:5px}
+</style>
+<header><strong>△ 棱镜工作台</strong><select id="mode"><option value="system">跟随系统</option><option value="dark">深空黑曜</option><option value="light">白昼冷晶</option></select></header>
+
+<div style="padding:12px;margin:10px 0"><div class="row"><b id="count">壁纸库</b><button id="refresh">刷新</button><button title="选择后立即应用，只记录本地路径" id="pick">＋ 本地文件</button></div>
+<input id="search" type="search" placeholder="搜索壁纸名称或编号">
+<small id="state"></small><div id="msg" role="status">点选即切换 · 图片用于聊天背景，视频覆盖整个窗口</div>
+<div id="galleryBox" tabindex="0" role="region" aria-label="壁纸库"><div id="grid"></div><small id="empty" hidden>没有匹配的壁纸</small></div></div>
+<details open class="pr-controls"><summary>壁纸设置</summary>
+<div id="videoSettings" hidden>
+<label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="reading" style="width:16px;flex:none;accent-color:#799aff">清晰阅读</label>
+<small id="readInfo" role="status"></small>
+<small>中间聊天区使用视频静帧，两侧继续播放。按「三栏布局」的装饰宽度裁切，收起侧栏后请将对应宽度调到 0。视频强度和模糊只影响动态部分。</small>
+<details id="zonesBox" style="margin:12px 0;padding:10px;border:1px solid #839aba44;border-radius:10px">
+<summary>分区壁纸强度</summary>
+<small>按三栏装饰宽度划分。100% 保持视频总强度，0% 隐藏该区视频。阅读模式可单独调整原生静帧。</small>
+<div id="zoneRows"></div>
+<div class="row"><button id="zoneReset">全部恢复 100%</button><small id="zoneStatus" role="status"></small></div>
+</details>
+<div class="row">视频总强度<input type="range" id="alpha" min="1" max="24" value="11"><output>11%</output></div>
+<div class="row">视频模糊<input type="range" id="soft" max="14" value="0"><output>0px</output></div>
+<label class="row">播放画质<select id="eco"><option value="original">原画</option><option value="eco">低负载 · 最高 1080p / 30 帧</option></select></label>
+<label style="display:flex;gap:8px;align-items:center;margin:10px 0;cursor:pointer"><input style="width:16px;height:16px;accent-color:#799aff" type="checkbox" id="background" checked>失焦继续播放</label>
+<small>低负载首次播放会生成缓存，最多 512 MiB。WebM 自动转为低负载。整窗模式下视频叠在文字上方，最小化暂停。</small>
+<div class="row"><label>秒数 <input id="frameTime" type="number" min="0" max="86400" value="1" step="0.1"></label><button id="capture">截帧设为图片</button></div>
+<button id="off">停止视频，恢复图片</button></div>
+<div id="imageSettings"><div class="row">壁纸强度<input type="range" id="tone"><output></output></div>
+<div class="row">背景模糊<input type="range" id="blur" max="30"><output></output></div>
+<small>松开滑块后自动应用到聊天背景</small></div></details>
+<!--glass-->
+<footer><button id="retry" hidden title="使用上次视频和画质重新启动动态层">重新连接壁纸</button><button id="restore">还原外观</button></footer>
+<script>
+const $=id=>document.getElementById(id),post=m=>alma.postMessage(m),say=x=>$('msg').textContent=x
+const studioFX=setupPrismGlass($,post,say)
+let list=[],id='',picture='',timer,video=false,dirty=false,pending=''
+const opts=()=>({tone:$('tone').value,blur:$('blur').value,eco:$('eco').value==='eco'})
+function paint(){
+ $('videoSettings').hidden=!video;$('imageSettings').hidden=video
+ for(const b of $('grid').children)b.classList.toggle('active',b.dataset.key===id)
+}
+function select(key){
+ pending=key;say('正在切换…')
+ post({type:'choose',id:key,...opts()})
+}
+const box=$('galleryBox')
+box.addEventListener('wheel',e=>{
+ if(e.ctrlKey||!e.deltaY)return
+ e.stopPropagation()
+ const end=Math.max(0,box.scrollHeight-box.clientHeight)
+ if(e.deltaY<0?box.scrollTop<=0:box.scrollTop>=end-0.5)e.preventDefault()
+},{passive:false})
+const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+ for(const entry of entries){
+  const el=entry.target
+  if(entry.isIntersecting&&el.isConnected){
+   observer.unobserve(el)
+   post({type:'thumb',id:el.id.slice(1)})
+  }
+ }
+},{root:box,rootMargin:'200px 0px'}):null
+function render(reset=false){
+ const top=reset?0:box.scrollTop
+ observer?.disconnect()
+ const q=$('search').value.trim().toLowerCase(),a=list.filter(x=>(x.title+x.id).toLowerCase().includes(q))
+ $('count').textContent='壁纸库 · '+a.length;$('grid').replaceChildren();$('empty').hidden=!!a.length
+ for(const x of a){
+ const b=document.createElement('button'),p=new Image(),t=document.createElement('span')
+ b.dataset.key=x.id;t.textContent=(x.play?'▶ ':'')+x.title;b.title=x.title;p.alt='';b.append(p,t);p.id='i'+x.id;$('grid').append(b)
+ if(x.id==='aurora')p.className='aurora'
+ else if(x.thumb)p.src=x.thumb
+ else if(observer)observer.observe(p)
+ else post({type:'thumb',id:x.id})
+ b.onclick=()=>select(x.id)
+ }
+ box.scrollTop=top;paint()
+}
+$('pick').onclick=()=>{$('pick').disabled=true;post({type:'browse',...opts()})}
+$('mode').onchange=()=>post({type:'mode',mode:$('mode').value})
+$('refresh').onclick=()=>post({type:'refresh'})
+$('search').oninput=()=>render(true)
+$('retry').onclick=()=>{say('正在重新连接上次的视频…');post({type:'reconnect'})}
+$('off').onclick=()=>{pending='';post({type:'layerOff'})}
+$('restore').onclick=()=>post({type:'restore'})
+$('capture').onclick=()=>{const seconds=$('frameTime').valueAsNumber;if(!Number.isFinite(seconds)||seconds<0||seconds>86400)return say('请输入 0 至 86400 秒');say('正在截帧…');post({type:'capture',seconds,id,...opts()})}
+$('eco').onchange=()=>{dirty=true;if(video)select(pending||id)}
+function adjust(){for(const k of ['tone','blur'])$(k).nextElementSibling.value=$(k).value+(k==='blur'?'px':'%')}
+for(const k of ['tone','blur']){$(k).oninput=adjust;$(k).onchange=()=>{if(!video)select(id||'aurora')}}
+let zoneTimer,zonePending=false
+const controls=['左栏视频','聊天视频','右栏视频','聊天静帧'].map((title,i)=>{
+ const row=document.createElement('label'),s=document.createElement('input'),o=document.createElement('output')
+ row.className='row';s.type='range';s.min=0;s.max=100;s.value=100;o.value='100%'
+ row.append(title,s,o);$('zoneRows').append(row)
+ s.oninput=()=>{o.value=s.value+'%';saveZones()}
+ return s
+})
+function saveZones(){
+ zonePending=true
+ $('zoneStatus').textContent='正在调整…'
+ clearTimeout(zoneTimer)
+ zoneTimer=setTimeout(()=>post({type:'zones',values:controls.map(s=>s.valueAsNumber)}),180)
+}
+$('zoneReset').onclick=()=>{for(const s of controls){s.value=100;s.nextElementSibling.value='100%'}saveZones()}
+$('reading').onchange=()=>post({type:'reading',value:$('reading').checked})
+function tune(){for(const k of ['alpha','soft'])$(k).nextElementSibling.value=$(k).value+(k==='alpha'?'%':'px')}
+for(const k of ['alpha','soft','background'])$(k).oninput=()=>{tune();clearTimeout(timer);timer=setTimeout(()=>post({type:'tune',alpha:$('alpha').value,soft:$('soft').value,background:$('background').checked}),130)}
+alma.onMessage(m=>{
+ if(m.kind==='nativePanel'||m.kind==='nativeError'){studioFX.native(m);return}
+ if(m.kind==='glassInit'){studioFX.load(m);return}
+ if(m.kind==='paneSwitch'){$('paneEnabled').checked=m.enabled;return}
+
+ if(m.kind==='layer'){
+ controls[1].parentElement.hidden=!!m.reading
+ controls[3].parentElement.hidden=!m.reading
+ for(const i of [1,3])controls[i].parentElement.style.display=controls[i].parentElement.hidden?'none':'flex'
+ if(m.levels){
+   const match=m.zoneAck===m.levels.slice(0,3).join(' ')
+   if(match&&controls.every((s,i)=>s.valueAsNumber===m.levels[i]))zonePending=false
+   if(!zonePending){
+     controls.forEach((s,i)=>{s.value=m.levels[i];s.nextElementSibling.value=s.value+'%'})
+     $('zoneStatus').textContent=match?'视频分区已同步':'等待视频层确认'
+   }
+ }
+ $('reading').checked=!!m.reading
+ $('reading').disabled=m.preparing||!m.running
+ $('readInfo').textContent=!m.reading?'整窗播放':!m.readAck?'正在裁切视频…':m.levels?.[3]===0?'已裁切 · 聊天静帧已隐藏':m.frame?'已裁切 · 已提取静帧，需使用棱镜主题显示':'已裁切 · 暂无静帧'
+ $('retry').hidden=!m.pref.id||m.preparing||!m.pref.on
+ $('paneStatus').textContent=!m.running?'仅预览 · 选择视频后可用':m.confirmed?.startsWith('layout 1 ')?'整窗分栏已开启 · 渲染层已确认':m.confirmed?.startsWith('layout 0 ')?'仅预览 · 整窗装饰已关闭':'等待渲染层确认…'
+ $('capture').disabled=m.preparing||!m.running;video=m.running||m.preparing;id=video?m.pref.id:picture
+ if(!dirty||!m.preparing&&m.running&&m.text.includes('播放中'))$('eco').value=m.pref.eco?'eco':'original'
+ $('background').checked=m.pref.background!==false;$('state').textContent=m.text;$('alpha').value=m.pref.alpha;$('soft').value=m.pref.soft;tune();paint();return
+ }
+ if(m.kind==='list'){
+ const cached=new Map(list.filter(x=>x.thumb).map(x=>[x.id,x.thumb]));list=m.list;for(const x of list)x.thumb=cached.get(x.id);picture=list.some(x=>x.id===m.current)?m.current:'aurora'
+ if(!video)id=picture;for(const k of ['tone','blur','mode'])$(k).value=m.opts[k];adjust();render()
+ }
+ if(m.kind==='chosen'){id=m.id;pending='';dirty=false;paint()}
+ if(m.kind==='error'){zonePending=false;pending='';dirty=false}
+ if(m.kind==='browseEnd')$('pick').disabled=false
+ if(m.kind==='thumb'){const x=list.find(x=>x.id===m.id);if(x){x.thumb='data:image/jpeg;base64,'+m.data;if($('i'+m.id))$('i'+m.id).src=x.thumb}}
+
+ if(m.text)say(m.text)
+});post({type:'ready'})
+</script></html>
