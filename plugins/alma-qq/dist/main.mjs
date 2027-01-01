@@ -6251,6 +6251,12 @@ async function activate(context) {
     })
   ];
   const configSub = context.settings.onDidChange?.((ev) => {
+    if (ev?.key === "scanQrNow" && context.settings.get("scanQrNow", false) === true) {
+      context.settings.update("scanQrNow", false).finally(() => {
+        startQrBind();
+      });
+      return;
+    }
     if (["appId", "clientSecret", "allowGroup", "ffmpegPath"].includes(ev?.key)) {
       startGateway();
     }
