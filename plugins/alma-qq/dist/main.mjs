@@ -5181,6 +5181,9 @@ return ret;
   }
 });
 
+// src/qr-server.ts
+import { createServer } from "node:http";
+
 // src/qr-bind.ts
 var import_qrcode = __toESM(require_server(), 1);
 import { createDecipheriv, randomBytes } from "node:crypto";
@@ -5342,177 +5345,208 @@ class QrBindSession {
   }
 }
 
-// src/qr-panel.ts
-function renderQrPanelHtml() {
+// src/qr-server.ts
+function renderBrowserQrHtml() {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>QQ 官方机器人扫码绑定</title>
+<title>Alma · QQ 官方机器人扫码绑定</title>
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #ffffff;
-    --card: #f8fafc;
-    --border: #e2e8f0;
-    --text: #0f172a;
-    --muted: #64748b;
-    --accent: #2563eb;
-    --ok: #16a34a;
-    --err: #dc2626;
+    --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --accent: #2563eb;
+    --ok: #16a34a; --err: #dc2626;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #3b82f6;
-      --ok: #22c55e;
-      --err: #f87171;
+      --bg: #0b1120; --card: #1e293b; --border: #334155;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #3b82f6;
+      --ok: #22c55e; --err: #f87171;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0;
-    padding: 20px;
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 24px; background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    line-height: 1.5;
   }
   .card {
-    max-width: 380px;
-    margin: 0 auto;
-    padding: 20px;
-    border-radius: 14px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    text-align: center;
+    width: 100%; max-width: 400px; padding: 28px 24px; border-radius: 16px;
+    background: var(--card); border: 1px solid var(--border);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.08); text-align: center;
   }
-  h1 {
-    margin: 0 0 6px;
-    font-size: 17px;
-    font-weight: 600;
-  }
-  .sub {
-    margin: 0 0 16px;
-    font-size: 13px;
-    color: var(--muted);
-  }
+  h1 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+  .sub { margin: 0 0 20px; font-size: 13px; color: var(--muted); }
   .qr-box {
-    width: 248px;
-    height: 248px;
-    margin: 0 auto 14px;
-    padding: 8px;
-    border-radius: 12px;
-    background: #ffffff;
-    border: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 260px; height: 260px; margin: 0 auto 16px; padding: 10px;
+    border-radius: 14px; background: #fff; border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center; color: #334155; font-size: 13px;
   }
-  .qr-box svg {
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-  .status {
-    font-size: 13px;
-    margin: 10px 0 14px;
-    min-height: 20px;
-  }
+  .qr-box svg { width: 100%; height: 100%; display: block; }
+  .status { font-size: 14px; margin: 10px 0 16px; min-height: 22px; }
   .status.ok { color: var(--ok); font-weight: 600; }
   .status.err { color: var(--err); }
-  .actions {
-    display: flex;
-    gap: 8px;
-    justify-content: center;
-    flex-wrap: wrap;
-  }
   button {
-    padding: 8px 14px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text);
-    font-size: 13px;
-    cursor: pointer;
+    padding: 9px 18px; border-radius: 8px; border: none;
+    background: var(--accent); color: #fff; font-size: 14px; cursor: pointer;
   }
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-  }
+  button:disabled { opacity: 0.6; cursor: default; }
   .steps {
-    margin-top: 16px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border);
-    text-align: left;
-    font-size: 12px;
-    color: var(--muted);
+    margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border);
+    text-align: left; font-size: 12.5px; color: var(--muted); line-height: 1.6;
   }
-  .steps ol {
-    margin: 6px 0 0;
-    padding-left: 18px;
-  }
+  .steps ol { margin: 6px 0 0; padding-left: 18px; }
   .steps li { margin: 4px 0; }
 </style>
 </head>
 <body>
   <div class="card">
     <h1>QQ 官方机器人扫码绑定</h1>
-    <p class="sub">使用手机 QQ 扫码即可自动创建/绑定官方 Bot，免手动配置密钥</p>
+    <p class="sub">用手机 QQ 扫描下方二维码，自动创建并绑定官方 Bot</p>
     <div id="qrBox" class="qr-box">正在生成二维码...</div>
     <div id="status" class="status">正在连接 QQ 开放平台...</div>
-    <div class="actions">
-      <button id="refreshBtn" class="primary">刷新二维码</button>
-      <button id="manualBtn">改为手动填 AppID</button>
-    </div>
+    <button id="refreshBtn">刷新二维码</button>
     <div class="steps">
-      <strong>扫码绑定后仅需 1 步授权：</strong>
+      <strong>扫码完成后仅需最后 1 步授权：</strong>
       <ol>
         <li>在手机 QQ 给刚绑定的机器人随便发一条消息；</li>
-        <li>在 Alma 打开 <strong>设置 → 通道 → 插件 → QQ 官方机器人</strong>，允许该会话并勾选 <strong>This is me</strong>。</li>
+        <li>回到 Alma <strong>设置 → 通道 → 插件 → QQ 官方机器人</strong>，点击<strong>允许</strong>并勾选 <strong>This is me</strong>。</li>
       </ol>
     </div>
   </div>
   <script>
     const qrBox = document.getElementById('qrBox');
     const statusEl = document.getElementById('status');
-    document.getElementById('refreshBtn').addEventListener('click', () => {
+    const refreshBtn = document.getElementById('refreshBtn');
+    let lastSvg = '';
+    let done = false;
+
+    async function poll() {
+      if (done) return;
+      try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        const s = await res.json();
+        if (s.qrSvg && s.qrSvg !== lastSvg) {
+          lastSvg = s.qrSvg;
+          qrBox.innerHTML = s.qrSvg;
+        }
+        statusEl.className = 'status';
+        if (s.phase === 'waiting') {
+          statusEl.textContent = '请用手机 QQ 扫描上方二维码确认绑定';
+        } else if (s.phase === 'completed') {
+          done = true;
+          refreshBtn.disabled = true;
+          statusEl.className = 'status ok';
+          statusEl.textContent = '绑定成功！AppID ' + (s.appId || '') + ' 已自动写入 Alma，可以关闭此页面。';
+          return;
+        } else if (s.phase === 'expired') {
+          statusEl.className = 'status err';
+          statusEl.textContent = s.error || '二维码已过期，请点击刷新';
+        } else if (s.phase === 'error') {
+          statusEl.className = 'status err';
+          statusEl.textContent = '绑定失败：' + (s.error || '未知错误');
+        }
+      } catch {
+        if (!done) statusEl.textContent = '本地绑定服务已关闭';
+        return;
+      }
+      setTimeout(poll, 1200);
+    }
+
+    refreshBtn.addEventListener('click', async () => {
       qrBox.textContent = '正在刷新二维码...';
       statusEl.className = 'status';
-      statusEl.textContent = '正在请求新的绑定任务...';
-      window.alma?.postMessage({ type: 'refresh' });
+      statusEl.textContent = '正在重新获取绑定任务...';
+      lastSvg = '';
+      await fetch('/api/refresh', { method: 'POST' });
     });
-    document.getElementById('manualBtn').addEventListener('click', () => {
-      window.alma?.postMessage({ type: 'manual' });
-    });
-    window.alma?.onMessage((msg) => {
-      if (!msg || msg.type !== 'state') return;
-      const s = msg.state || {};
-      if (s.qrSvg) qrBox.innerHTML = s.qrSvg;
-      statusEl.className = 'status';
-      if (s.phase === 'waiting') {
-        statusEl.textContent = '请用手机 QQ 扫描上方二维码确认绑定';
-      } else if (s.phase === 'completed') {
-        statusEl.className = 'status ok';
-        statusEl.textContent = '绑定成功！AppID ' + (s.appId || '') + ' 已自动保存并开始连接网关。';
-      } else if (s.phase === 'expired') {
-        statusEl.className = 'status err';
-        statusEl.textContent = s.error || '二维码已过期，请点击刷新';
-      } else if (s.phase === 'error') {
-        statusEl.className = 'status err';
-        statusEl.textContent = '绑定失败：' + (s.error || '未知错误');
-      }
-    });
-    window.alma?.postMessage({ type: 'ready' });
+
+    poll();
   </script>
 </body>
 </html>`;
+}
+
+class LocalQrBindServer {
+  server = null;
+  session = null;
+  closeTimer = null;
+  url = null;
+  async start(onComplete) {
+    this.stop();
+    let completed = false;
+    this.session = new QrBindSession((state) => {
+      if (state.phase === "completed" && !completed && state.appId && state.clientSecret) {
+        completed = true;
+        onComplete(state.appId, state.clientSecret, state.userOpenid).finally(() => {
+          this.scheduleAutoClose(15000);
+        });
+      }
+    });
+    const html = renderBrowserQrHtml();
+    this.server = createServer((req, res) => {
+      const path = (req.url || "/").split("?")[0];
+      if (path === "/api/state" && req.method === "GET") {
+        const st = this.session?.getState() || { phase: "idle" };
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({
+          phase: st.phase,
+          qrSvg: st.qrSvg,
+          appId: st.appId,
+          error: st.error
+        }));
+        return;
+      }
+      if (path === "/api/refresh" && req.method === "POST") {
+        completed = false;
+        this.session?.start();
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    const port = await new Promise((resolve, reject) => {
+      this.server.once("error", reject);
+      this.server.listen(0, "127.0.0.1", () => {
+        const addr = this.server.address();
+        if (addr && typeof addr === "object")
+          resolve(addr.port);
+        else
+          reject(new Error("Failed to bind local QR server"));
+      });
+    });
+    this.url = `http://127.0.0.1:${port}/`;
+    this.scheduleAutoClose(11 * 60 * 1000);
+    await this.session.start();
+    return this.url;
+  }
+  scheduleAutoClose(ms) {
+    if (this.closeTimer)
+      clearTimeout(this.closeTimer);
+    this.closeTimer = setTimeout(() => this.stop(), ms);
+  }
+  stop() {
+    if (this.closeTimer) {
+      clearTimeout(this.closeTimer);
+      this.closeTimer = null;
+    }
+    if (this.session) {
+      this.session.cancel();
+      this.session = null;
+    }
+    if (this.server) {
+      try {
+        this.server.close();
+      } catch {}
+      this.server = null;
+    }
+    this.url = null;
+  }
 }
 
 // src/qq-api.ts
@@ -6061,27 +6095,9 @@ async function activate(context) {
   let gateway = null;
   let client = null;
   let channel = null;
-  let qrPanel = null;
-  let qrSession = null;
   let statusText = "未配置";
   const waitingNotified = new Set;
-  const statusItem = context.ui?.createStatusBarItem?.({
-    id: "alma-qq-status",
-    alignment: "right",
-    priority: 50
-  });
-  function setStatus(text) {
-    statusText = text;
-    if (statusItem) {
-      statusItem.text = `QQ: ${text}`;
-      statusItem.tooltip = `QQ 官方机器人通道：${text}（点击查看或扫码绑定）`;
-    }
-  }
-  if (statusItem) {
-    statusItem.command = "alma-qq.qrBind";
-    setStatus("未配置");
-    statusItem.show();
-  }
+  const qrServer = new LocalQrBindServer;
   async function readConfig() {
     const appId = String(context.settings.get("appId", "") || "").trim();
     const secretFromStore = String(await context.storage?.secrets?.get?.(SECRET_KEY) || "").trim();
@@ -6110,7 +6126,7 @@ async function activate(context) {
       maxBytes: MAX_MEDIA_BYTES,
       async send(outgoing) {
         if (!client) {
-          throw new Error("QQ 机器人尚未配置或未连接，请先运行「QQ：扫码一键绑定机器人」");
+          throw new Error("QQ 机器人尚未配置，请运行「QQ：扫码一键绑定机器人」完成绑定");
         }
         const caption = String(outgoing.text || "").trim();
         if (caption) {
@@ -6131,8 +6147,8 @@ async function activate(context) {
     const cfg = await readConfig();
     if (!cfg.appId || !cfg.clientSecret) {
       client = null;
-      setStatus("未配置（点击扫码绑定）");
-      return;
+      statusText = "未配置";
+      return false;
     }
     registerChannel();
     client = new QQBotClient({ appId: cfg.appId, clientSecret: cfg.clientSecret }, context.logger, cfg.ffmpegPath);
@@ -6140,7 +6156,9 @@ async function activate(context) {
       client,
       logger: context.logger,
       allowGroup: cfg.allowGroup,
-      onStatus: (s) => setStatus(s),
+      onStatus: (s) => {
+        statusText = s;
+      },
       onMessage: (msg) => {
         if (!channel)
           return;
@@ -6167,6 +6185,7 @@ async function activate(context) {
       }
     });
     await gateway.start();
+    return true;
   }
   async function configureManual() {
     const cur = await readConfig();
@@ -6189,43 +6208,29 @@ async function activate(context) {
     context.ui?.showNotification?.("QQ 机器人凭据已保存，正在连接网关...", { type: "success" });
     await startGateway();
   }
-  async function openQrBindPanel() {
-    if (!context.ui?.createPanel) {
-      context.ui?.showWarning?.("当前环境不支持侧栏二维码面板，已切换为手动填写 AppID / ClientSecret。");
-      await configureManual();
-      return;
-    }
-    if (!qrPanel) {
-      qrPanel = context.ui.createPanel({
-        id: "alma-qq-qr-bind",
-        title: "QQ 扫码绑定",
-        html: renderQrPanelHtml()
+  async function startQrBind() {
+    try {
+      const url = await qrServer.start(async (appId, clientSecret) => {
+        await saveCredentials(appId, clientSecret);
+        context.ui?.showNotification?.(`QQ 机器人（AppID: ${appId}）扫码绑定成功！请在手机 QQ 给机器人发一条消息，再到「设置 → 通道 → 插件」点允许并勾选 This is me。`, { type: "success", duration: 1e4 });
+        await startGateway();
       });
-      qrPanel.onMessage?.((msg) => {
-        if (msg?.type === "ready" || msg?.type === "refresh") {
-          qrSession?.start();
-        } else if (msg?.type === "manual") {
-          qrSession?.cancel();
-          configureManual();
-        }
-      });
+      if (context.ui?.openExternal) {
+        await context.ui.openExternal(url);
+      } else {
+        context.ui?.showNotification?.(`请在浏览器打开此链接扫码绑定 QQ 机器人：${url}`, {
+          type: "info",
+          duration: 15000
+        });
+      }
+      return { ok: true, url };
+    } catch (err) {
+      context.ui?.showError?.(`启动 QQ 扫码绑定失败：${err?.message || err}`);
+      return { ok: false, error: err?.message || String(err) };
     }
-    if (!qrSession) {
-      qrSession = new QrBindSession((state) => {
-        qrPanel?.postMessage?.({ type: "state", state });
-        if (state.phase === "completed" && state.appId && state.clientSecret) {
-          saveCredentials(state.appId, state.clientSecret).then(async () => {
-            context.ui?.showNotification?.(`QQ 机器人（AppID: ${state.appId}）扫码绑定成功！请在 QQ 给机器人发一条消息后到「设置 → 通道 → 插件」授权。`, { type: "success", duration: 8000 });
-            await startGateway();
-          });
-        }
-      });
-    }
-    qrPanel.show();
-    await qrSession.start();
   }
   const disposables = [
-    context.commands.register("qrBind", () => openQrBindPanel()),
+    context.commands.register("qrBind", () => startQrBind()),
     context.commands.register("configureSecret", () => configureManual()),
     context.commands.register("status", async () => {
       const cfg = await readConfig();
@@ -6251,15 +6256,19 @@ async function activate(context) {
     }
   });
   registerChannel();
-  startGateway();
+  startGateway().then(async (started) => {
+    if (started)
+      return;
+    if (context.ui?.showConfirmDialog) {
+      const confirmed = await context.ui.showConfirmDialog("QQ 官方机器人尚未绑定。是否立即在浏览器中打开官方二维码，手机 QQ 一扫即用？", { title: "QQ 官方机器人 · 扫码绑定", confirmLabel: "立即扫码绑定", cancelLabel: "稍后" });
+      if (confirmed) {
+        await startQrBind();
+      }
+    }
+  });
   return {
     dispose() {
-      qrSession?.cancel();
-      qrSession = null;
-      try {
-        qrPanel?.dispose?.();
-      } catch {}
-      qrPanel = null;
+      qrServer.stop();
       try {
         gateway?.stop();
       } catch {}
@@ -6273,9 +6282,6 @@ async function activate(context) {
           d?.dispose?.();
         } catch {}
       }
-      try {
-        statusItem?.dispose?.();
-      } catch {}
       try {
         configSub?.dispose?.();
       } catch {}

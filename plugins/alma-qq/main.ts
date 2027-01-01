@@ -1,5 +1,4 @@
-import { QrBindSession } from './src/qr-bind.ts';
-import { renderQrPanelHtml } from './src/qr-panel.ts';
+import { LocalQrBindServer } from './src/qr-server.ts';
 import { MAX_MEDIA_BYTES, MAX_TEXT_CHARS, QQBotClient, QQGateway } from './src/qq-api.ts';
 
 const SECRET_KEY = 'clientSecret';
@@ -8,30 +7,9 @@ export async function activate(context: any) {
   let gateway: QQGateway | null = null;
   let client: QQBotClient | null = null;
   let channel: any = null;
-  let qrPanel: any = null;
-  let qrSession: QrBindSession | null = null;
   let statusText = '未配置';
   const waitingNotified = new Set<string>();
-
-  const statusItem = context.ui?.createStatusBarItem?.({
-    id: 'alma-qq-status',
-    alignment: 'right',
-    priority: 50,
-  });
-
-  function setStatus(text: string) {
-    statusText = text;
-    if (statusItem) {
-      statusItem.text = `QQ: ${text}`;
-      statusItem.tooltip = `QQ 官方机器人通道：${text}（点击查看或扫码绑定）`;
-    }
-  }
-
-  if (statusItem) {
-    statusItem.command = 'alma-qq.qrBind';
-    setStatus('未配置');
-    statusItem.show();
-  }
+  const qrServer = new LocalQrBindServer();
 
   async function readConfig() {
     const appId = String(context.settings.get('appId', '') || '').trim();
@@ -72,7 +50,7 @@ export async function activate(context: any) {
         replyTo?: string;
       }) {
         if (!client) {
-          throw new Error('QQ 机器人尚未配置或未连接，请先运行「QQ：扫码一键绑定机器人」');
+          throw new Error('QQ 机器人尚未配置，请运行「QQ：扫码一键绑定机器人」完成绑定');
         }
         const caption = String(outgoing.text || '').trim();
         if (caption) {
@@ -94,8 +72,8 @@ export async function activate(context: any) {
     const cfg = await readConfig();
     if (!cfg.appId || !cfg.clientSecret) {
       client = null;
-      setStatus('未配置（点击扫码绑定）');
-      return;
+      statusText = '未配置';
+      return false;
     }
 
     registerChannel();
@@ -105,7 +83,9 @@ export async function activate(context: any) {
       client,
       logger: context.logger,
       allowGroup: cfg.allowGroup,
-      onStatus: (s) => setStatus(s),
+      onStatus: (s) => {
+        statusText = s;
+      },
       onMessage: (msg) => {
         if (!channel) return;
         void (async () => {
@@ -135,6 +115,7 @@ export async function activate(context: any) {
     });
 
     await gateway.start();
+    return true;
   }
 
   async function configureManual() {
@@ -159,51 +140,34 @@ export async function activate(context: any) {
     await startGateway();
   }
 
-  async function openQrBindPanel() {
-    if (!context.ui?.createPanel) {
-      context.ui?.showWarning?.('当前环境不支持侧栏二维码面板，已切换为手动填写 AppID / ClientSecret。');
-      await configureManual();
-      return;
-    }
-
-    if (!qrPanel) {
-      qrPanel = context.ui.createPanel({
-        id: 'alma-qq-qr-bind',
-        title: 'QQ 扫码绑定',
-        html: renderQrPanelHtml(),
+  async function startQrBind() {
+    try {
+      const url = await qrServer.start(async (appId, clientSecret) => {
+        await saveCredentials(appId, clientSecret);
+        context.ui?.showNotification?.(
+          `QQ 机器人（AppID: ${appId}）扫码绑定成功！请在手机 QQ 给机器人发一条消息，再到「设置 → 通道 → 插件」点允许并勾选 This is me。`,
+          { type: 'success', duration: 10000 },
+        );
+        await startGateway();
       });
 
-      qrPanel.onMessage?.((msg: any) => {
-        if (msg?.type === 'ready' || msg?.type === 'refresh') {
-          void qrSession?.start();
-        } else if (msg?.type === 'manual') {
-          qrSession?.cancel();
-          void configureManual();
-        }
-      });
+      if (context.ui?.openExternal) {
+        await context.ui.openExternal(url);
+      } else {
+        context.ui?.showNotification?.(`请在浏览器打开此链接扫码绑定 QQ 机器人：${url}`, {
+          type: 'info',
+          duration: 15000,
+        });
+      }
+      return { ok: true, url };
+    } catch (err: any) {
+      context.ui?.showError?.(`启动 QQ 扫码绑定失败：${err?.message || err}`);
+      return { ok: false, error: err?.message || String(err) };
     }
-
-    if (!qrSession) {
-      qrSession = new QrBindSession((state) => {
-        qrPanel?.postMessage?.({ type: 'state', state });
-        if (state.phase === 'completed' && state.appId && state.clientSecret) {
-          void saveCredentials(state.appId, state.clientSecret).then(async () => {
-            context.ui?.showNotification?.(
-              `QQ 机器人（AppID: ${state.appId}）扫码绑定成功！请在 QQ 给机器人发一条消息后到「设置 → 通道 → 插件」授权。`,
-              { type: 'success', duration: 8000 },
-            );
-            await startGateway();
-          });
-        }
-      });
-    }
-
-    qrPanel.show();
-    await qrSession.start();
   }
 
   const disposables = [
-    context.commands.register('qrBind', () => openQrBindPanel()),
+    context.commands.register('qrBind', () => startQrBind()),
     context.commands.register('configureSecret', () => configureManual()),
     context.commands.register('status', async () => {
       const cfg = await readConfig();
@@ -231,18 +195,23 @@ export async function activate(context: any) {
   });
 
   registerChannel();
-  void startGateway();
+  void startGateway().then(async (started) => {
+    if (started) return;
+    // First-run onboarding: prompt immediately in any page (including Settings → Plugins) without cluttering chat composer.
+    if (context.ui?.showConfirmDialog) {
+      const confirmed = await context.ui.showConfirmDialog(
+        'QQ 官方机器人尚未绑定。是否立即在浏览器中打开官方二维码，手机 QQ 一扫即用？',
+        { title: 'QQ 官方机器人 · 扫码绑定', confirmLabel: '立即扫码绑定', cancelLabel: '稍后' },
+      );
+      if (confirmed) {
+        await startQrBind();
+      }
+    }
+  });
 
   return {
     dispose() {
-      qrSession?.cancel();
-      qrSession = null;
-      try {
-        qrPanel?.dispose?.();
-      } catch {
-        // ignore
-      }
-      qrPanel = null;
+      qrServer.stop();
       try {
         gateway?.stop();
       } catch {
@@ -261,11 +230,6 @@ export async function activate(context: any) {
         } catch {
           // ignore
         }
-      }
-      try {
-        statusItem?.dispose?.();
-      } catch {
-        // ignore
       }
       try {
         configSub?.dispose?.();
