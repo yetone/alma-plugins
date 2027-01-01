@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2027-01-01T10:17:57.522Z",
+    "lastUpdated": "2027-01-01T10:19:45.816Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -230,7 +230,7 @@
         {
             "id": "alma-qq",
             "name": "QQ 官方机器人",
-            "version": "1.0.5",
+            "version": "1.0.6",
             "description": "Official QQ Bot API v2 native channel plugin with QR-code quick bind, text, images, voice (WASM SILK), video, and files.",
             "author": {
                 "name": "yyh-001",

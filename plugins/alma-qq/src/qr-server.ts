@@ -146,9 +146,13 @@ export class LocalQrBindServer {
   private session: QrBindSession | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private starting: Promise<string> | null = null;
+  private activeUrl: string | null = null;
 
   async start(onComplete: (appId: string, clientSecret: string, userOpenid?: string) => Promise<void>): Promise<string> {
     if (this.starting) return this.starting;
+    if (this.server && this.activeUrl && this.session?.getState().phase === 'waiting') {
+      return this.activeUrl;
+    }
     this.starting = this.startInternal(onComplete).finally(() => {
       this.starting = null;
     });
@@ -190,8 +194,14 @@ export class LocalQrBindServer {
         res.end(JSON.stringify({ ok: true }));
         return;
       }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(html);
+      const st = this.session?.getState();
+      const rendered = st?.qrSvg
+        ? html
+            .replace('<div id="qrBox" class="qr-box">正在生成二维码...</div>', '<div id="qrBox" class="qr-box">' + st.qrSvg + '</div>')
+            .replace('<div id="status" class="status">正在连接 QQ 开放平台...</div>', '<div id="status" class="status">请用手机 QQ 扫描上方二维码确认绑定</div>')
+        : html;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(rendered);
     });
 
     const port = await new Promise<number>((resolve, reject) => {
@@ -204,6 +214,7 @@ export class LocalQrBindServer {
     });
 
     const boundUrl = `http://127.0.0.1:${port}/`;
+    this.activeUrl = boundUrl;
     this.scheduleAutoClose(11 * 60 * 1000);
     await this.session.start();
     return boundUrl;
@@ -231,6 +242,7 @@ export class LocalQrBindServer {
       }
       this.server = null;
     }
+    this.activeUrl = null;
   }
 }
 

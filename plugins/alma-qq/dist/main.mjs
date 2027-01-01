@@ -5491,9 +5491,13 @@ class LocalQrBindServer {
   session = null;
   closeTimer = null;
   starting = null;
+  activeUrl = null;
   async start(onComplete) {
     if (this.starting)
       return this.starting;
+    if (this.server && this.activeUrl && this.session?.getState().phase === "waiting") {
+      return this.activeUrl;
+    }
     this.starting = this.startInternal(onComplete).finally(() => {
       this.starting = null;
     });
@@ -5514,13 +5518,13 @@ class LocalQrBindServer {
     this.server = createServer((req, res) => {
       const path = (req.url || "/").split("?")[0];
       if (path === "/api/state" && req.method === "GET") {
-        const st = this.session?.getState() || { phase: "idle" };
+        const st2 = this.session?.getState() || { phase: "idle" };
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify({
-          phase: st.phase,
-          qrSvg: st.qrSvg,
-          appId: st.appId,
-          error: st.error
+          phase: st2.phase,
+          qrSvg: st2.qrSvg,
+          appId: st2.appId,
+          error: st2.error
         }));
         return;
       }
@@ -5531,8 +5535,10 @@ class LocalQrBindServer {
         res.end(JSON.stringify({ ok: true }));
         return;
       }
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(html);
+      const st = this.session?.getState();
+      const rendered = st?.qrSvg ? html.replace('<div id="qrBox" class="qr-box">正在生成二维码...</div>', '<div id="qrBox" class="qr-box">' + st.qrSvg + "</div>").replace('<div id="status" class="status">正在连接 QQ 开放平台...</div>', '<div id="status" class="status">请用手机 QQ 扫描上方二维码确认绑定</div>') : html;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(rendered);
     });
     const port = await new Promise((resolve, reject) => {
       this.server.once("error", reject);
@@ -5545,6 +5551,7 @@ class LocalQrBindServer {
       });
     });
     const boundUrl = `http://127.0.0.1:${port}/`;
+    this.activeUrl = boundUrl;
     this.scheduleAutoClose(11 * 60 * 1000);
     await this.session.start();
     return boundUrl;
@@ -5569,6 +5576,7 @@ class LocalQrBindServer {
       } catch {}
       this.server = null;
     }
+    this.activeUrl = null;
   }
 }
 function openUrlInBrowser(url) {
