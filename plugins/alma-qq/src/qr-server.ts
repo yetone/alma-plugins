@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { QrBindSession, type QrBindState } from './qr-bind.ts';
 
@@ -209,4 +210,37 @@ export class LocalQrBindServer {
     }
     this.url = null;
   }
+}
+
+/**
+ * Open a URL in the user's default OS browser directly.
+ * Alma's plugin runtime runs inside alma-server where ui.openExternal may be a headless no-op.
+ */
+export function openUrlInBrowser(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      let cmd: string;
+      let args: string[];
+      if (process.platform === 'win32') {
+        cmd = 'cmd';
+        args = ['/c', 'start', '', url];
+      } else if (process.platform === 'darwin') {
+        cmd = 'open';
+        args = [url];
+      } else {
+        cmd = 'xdg-open';
+        args = [url];
+      }
+      const child = spawn(cmd, args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.once('error', () => resolve(false));
+      child.unref();
+      setTimeout(() => resolve(true), 150);
+    } catch {
+      resolve(false);
+    }
+  });
 }

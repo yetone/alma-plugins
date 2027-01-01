@@ -1,4 +1,4 @@
-import { LocalQrBindServer } from './src/qr-server.ts';
+import { LocalQrBindServer, openUrlInBrowser } from './src/qr-server.ts';
 import { MAX_MEDIA_BYTES, MAX_TEXT_CHARS, QQBotClient, QQGateway } from './src/qq-api.ts';
 
 const SECRET_KEY = 'clientSecret';
@@ -151,14 +151,16 @@ export async function activate(context: any) {
         await startGateway();
       });
 
-      if (context.ui?.openExternal) {
-        await context.ui.openExternal(url);
-      } else {
-        context.ui?.showNotification?.(`请在浏览器打开此链接扫码绑定 QQ 机器人：${url}`, {
-          type: 'info',
-          duration: 15000,
-        });
+      const opened = await openUrlInBrowser(url);
+      if (!opened && context.ui?.openExternal) {
+        await context.ui.openExternal(url).catch(() => {});
       }
+      context.ui?.showNotification?.(
+        opened
+          ? `已在浏览器打开 QQ 扫码绑定页（${url}），请用手机 QQ 扫码。`
+          : `请在浏览器打开此链接扫码绑定 QQ 机器人：${url}`,
+        { type: 'info', duration: 12000 },
+      );
       return { ok: true, url };
     } catch (err: any) {
       context.ui?.showError?.(`启动 QQ 扫码绑定失败：${err?.message || err}`);
