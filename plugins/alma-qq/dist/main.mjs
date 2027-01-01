@@ -5439,9 +5439,24 @@ function renderBrowserQrHtml() {
           statusEl.textContent = '请用手机 QQ 扫描上方二维码确认绑定';
         } else if (s.phase === 'completed') {
           done = true;
-          refreshBtn.disabled = true;
+          refreshBtn.style.display = 'none';
+          qrBox.style.height = 'auto';
+          qrBox.style.padding = '16px';
+          qrBox.style.background = 'rgba(22, 163, 74, 0.08)';
+          qrBox.style.borderColor = 'var(--ok)';
+          qrBox.style.color = 'var(--text)';
+          qrBox.style.textAlign = 'left';
+          qrBox.innerHTML =
+            '<div style="width:100%">' +
+            '<div style="font-size:16px;font-weight:700;color:var(--ok);margin-bottom:8px;">✓ 扫码绑定成功（AppID: ' + (s.appId || '') + '）</div>' +
+            '<div style="font-size:13px;font-weight:600;margin-bottom:6px;">⚠️ 必须完成下面 2 步，机器人才能回复消息：</div>' +
+            '<ol style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;">' +
+            '<li>在手机 QQ 给刚绑定的机器人随便发一条消息（如「你好」）；</li>' +
+            '<li>回到 Alma 打开 <strong>设置 → 通道 → 插件 → QQ 官方机器人</strong>，点击 <strong>允许</strong>，私聊请勾选 <strong>This is me</strong>。</li>' +
+            '</ol>' +
+            '</div>';
           statusEl.className = 'status ok';
-          statusEl.textContent = '绑定成功！AppID ' + (s.appId || '') + ' 已自动写入 Alma，可以关闭此页面。';
+          statusEl.textContent = '凭据已自动加密保存，完成上面 2 步授权即可正常聊天。';
           return;
         } else if (s.phase === 'expired') {
           statusEl.className = 'status err';

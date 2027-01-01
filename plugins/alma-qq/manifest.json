@@ -1,7 +1,7 @@
 {
   "id": "alma-qq",
   "name": "QQ 官方机器人",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "通过 QQ 开放平台官方 Bot API v2 接入 Alma 原生通道：支持官方扫码一键绑定、私聊/群聊双向文字、图片、语音（SILK 自动转码）、视频与文件，以及 alma send 与定时任务直推。",
   "author": {
     "name": "yyh-001",
