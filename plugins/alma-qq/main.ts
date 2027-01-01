@@ -191,7 +191,7 @@ export async function activate(context: any) {
   ];
 
   const configSub = context.settings.onDidChange?.((ev: any) => {
-    if (ev?.key === 'scanQrNow' && context.settings.get('scanQrNow', false) === true) {
+    if (ev?.key === 'scanQrNow' && (ev?.newValue === true || context.settings.get('scanQrNow', false) === true)) {
       void context.settings.update('scanQrNow', false).finally(() => {
         void startQrBind();
       });

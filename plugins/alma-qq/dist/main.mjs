@@ -5490,8 +5490,16 @@ class LocalQrBindServer {
   server = null;
   session = null;
   closeTimer = null;
-  url = null;
+  starting = null;
   async start(onComplete) {
+    if (this.starting)
+      return this.starting;
+    this.starting = this.startInternal(onComplete).finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+  async startInternal(onComplete) {
     this.stop();
     let completed = false;
     this.session = new QrBindSession((state) => {
@@ -5536,10 +5544,10 @@ class LocalQrBindServer {
           reject(new Error("Failed to bind local QR server"));
       });
     });
-    this.url = `http://127.0.0.1:${port}/`;
+    const boundUrl = `http://127.0.0.1:${port}/`;
     this.scheduleAutoClose(11 * 60 * 1000);
     await this.session.start();
-    return this.url;
+    return boundUrl;
   }
   scheduleAutoClose(ms) {
     if (this.closeTimer)
@@ -5561,17 +5569,18 @@ class LocalQrBindServer {
       } catch {}
       this.server = null;
     }
-    this.url = null;
   }
 }
 function openUrlInBrowser(url) {
+  if (!url || !/^https?:\/\//.test(url))
+    return Promise.resolve(false);
   return new Promise((resolve) => {
     try {
       let cmd;
       let args;
       if (process.platform === "win32") {
-        cmd = "cmd";
-        args = ["/c", "start", "", url];
+        cmd = "rundll32";
+        args = ["url.dll,FileProtocolHandler", url];
       } else if (process.platform === "darwin") {
         cmd = "open";
         args = [url];
@@ -6292,7 +6301,7 @@ async function activate(context) {
     })
   ];
   const configSub = context.settings.onDidChange?.((ev) => {
-    if (ev?.key === "scanQrNow" && context.settings.get("scanQrNow", false) === true) {
+    if (ev?.key === "scanQrNow" && (ev?.newValue === true || context.settings.get("scanQrNow", false) === true)) {
       context.settings.update("scanQrNow", false).finally(() => {
         startQrBind();
       });

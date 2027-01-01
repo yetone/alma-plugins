@@ -145,9 +145,17 @@ export class LocalQrBindServer {
   private server: Server | null = null;
   private session: QrBindSession | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
-  private url: string | null = null;
+  private starting: Promise<string> | null = null;
 
   async start(onComplete: (appId: string, clientSecret: string, userOpenid?: string) => Promise<void>): Promise<string> {
+    if (this.starting) return this.starting;
+    this.starting = this.startInternal(onComplete).finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  private async startInternal(onComplete: (appId: string, clientSecret: string, userOpenid?: string) => Promise<void>): Promise<string> {
     this.stop();
 
     let completed = false;
@@ -195,10 +203,10 @@ export class LocalQrBindServer {
       });
     });
 
-    this.url = `http://127.0.0.1:${port}/`;
+    const boundUrl = `http://127.0.0.1:${port}/`;
     this.scheduleAutoClose(11 * 60 * 1000);
     await this.session.start();
-    return this.url;
+    return boundUrl;
   }
 
   private scheduleAutoClose(ms: number) {
@@ -223,7 +231,6 @@ export class LocalQrBindServer {
       }
       this.server = null;
     }
-    this.url = null;
   }
 }
 
@@ -232,13 +239,14 @@ export class LocalQrBindServer {
  * Alma's plugin runtime runs inside alma-server where ui.openExternal may be a headless no-op.
  */
 export function openUrlInBrowser(url: string): Promise<boolean> {
+  if (!url || !/^https?:\/\//.test(url)) return Promise.resolve(false);
   return new Promise((resolve) => {
     try {
       let cmd: string;
       let args: string[];
       if (process.platform === 'win32') {
-        cmd = 'cmd';
-        args = ['/c', 'start', '', url];
+        cmd = 'rundll32';
+        args = ['url.dll,FileProtocolHandler', url];
       } else if (process.platform === 'darwin') {
         cmd = 'open';
         args = [url];
