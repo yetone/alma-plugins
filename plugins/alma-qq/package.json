@@ -1,0 +1,31 @@
+{
+  "name": "alma-qq",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Official QQ Bot API v2 native channel plugin for Alma — QR-code quick bind, text, images, voice (SILK), video, and files",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yyh-001/alma-qq.git"
+  },
+  "keywords": [
+    "alma",
+    "alma-plugin",
+    "qq",
+    "qqbot",
+    "channel"
+  ],
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "silk-wasm": "^3.7.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5"
+  },
+  "scripts": {
+    "test": "node --test --experimental-strip-types test/core.test.ts",
+    "build": "bun build main.ts --target node --format esm --external electron --external zod --outfile dist/main.mjs && cp node_modules/silk-wasm/lib/silk.wasm dist/silk.wasm"
+  }
+}

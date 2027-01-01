@@ -1,0 +1,95 @@
+{
+  "id": "alma-qq",
+  "name": "QQ 官方机器人",
+  "version": "1.0.0",
+  "description": "通过 QQ 开放平台官方 Bot API v2 接入 Alma 原生通道：支持官方扫码一键绑定、私聊/群聊双向文字、图片、语音（SILK 自动转码）、视频与文件，以及 alma send 与定时任务直推。",
+  "author": {
+    "name": "yyh-001",
+    "url": "https://github.com/yyh-001"
+  },
+  "repository": "https://github.com/yyh-001/alma-qq",
+  "homepage": "https://github.com/yyh-001/alma-qq",
+  "license": "MIT",
+  "keywords": [
+    "qq",
+    "qqbot",
+    "channel",
+    "bot",
+    "messaging"
+  ],
+  "main": "dist/main.mjs",
+  "engines": {
+    "alma": ">=0.4.3129"
+  },
+  "type": "integration",
+  "permissions": [
+    "channels:register",
+    "commands:register",
+    "statusbar",
+    "ui:webview",
+    "notifications",
+    "settings",
+    "settings:write",
+    "network:fetch",
+    "process:spawn",
+    "filesystem:read",
+    "filesystem:write"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "QQ 官方机器人",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "default": "",
+          "description": "QQ 开放平台机器人 AppID（可通过「QQ：扫码一键绑定」自动填入）"
+        },
+        "clientSecret": {
+          "type": "string",
+          "default": "",
+          "description": "可选：QQ 开放平台 ClientSecret（推荐通过扫码绑定或命令加密存储在 Secrets 中）"
+        },
+        "allowGroup": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否接收群聊里 @ 机器人的消息"
+        },
+        "ffmpegPath": {
+          "type": "string",
+          "default": "",
+          "description": "可选：自定义 ffmpeg 可执行文件路径（留空则自动从 PATH 检测，用于收发 QQ 语音转码）"
+        }
+      }
+    },
+    "commands": [
+      {
+        "id": "alma-qq.qrBind",
+        "title": "QQ：扫码一键绑定机器人",
+        "category": "QQ 官方机器人"
+      },
+      {
+        "id": "alma-qq.configureSecret",
+        "title": "QQ：手动设置 AppID / ClientSecret",
+        "category": "QQ 官方机器人"
+      },
+      {
+        "id": "alma-qq.status",
+        "title": "QQ：查看通道状态",
+        "category": "QQ 官方机器人"
+      },
+      {
+        "id": "alma-qq.reconnect",
+        "title": "QQ：重新连接",
+        "category": "QQ 官方机器人"
+      },
+      {
+        "id": "alma-qq.disconnect",
+        "title": "QQ：断开连接",
+        "category": "QQ 官方机器人"
+      }
+    ]
+  }
+}
