@@ -1,7 +1,7 @@
 {
   "id": "alma-bridge-manager",
   "name": "Bridge Manager · 桥管理",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Universal MD/UI ACP bridge manager for Alma: discover or install bridges, sync them into Alma, and verify agents (handshake, model fetch, real prompt test).",
   "author": {
     "name": "cuddlesgiggles"

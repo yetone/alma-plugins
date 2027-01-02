@@ -15,17 +15,20 @@ import path from 'node:path';
 // version dir instead of hard-coding one (machines differ).
 function resolveDevecoExe() {
   if (process.env.DEVECO_ACP_EXE) return process.env.DEVECO_ACP_EXE;
+  const names = process.platform === 'win32' ? ['deveco.exe', 'deveco'] : ['deveco'];
+  const candidates = [];
+  // ~/.local/bin/deveco.exe (standalone installer)
+  for (const n of names) candidates.push(path.join(os.homedir(), '.local', 'bin', n));
+  // shipped inside WorkBuddy-AI's node runtime dirs
   const versionsDir = path.join(os.homedir(), '.workbuddy-ai', 'binaries', 'node', 'versions');
   try {
-    const cands = fs.readdirSync(versionsDir)
-      .map((d) => path.join(versionsDir, d, 'deveco'))
-      .filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
-    if (cands.length) {
-      const verOf = (p) => path.basename(path.dirname(p));
-      cands.sort((a, b) => verOf(b).localeCompare(verOf(a), undefined, { numeric: true }));
-      return cands[0];
+    for (const d of fs.readdirSync(versionsDir)) {
+      for (const n of names) candidates.push(path.join(versionsDir, d, n));
     }
   } catch { /* fall through */ }
+  for (const p of candidates) {
+    try { if (fs.statSync(p).isFile()) return p; } catch { /* next */ }
+  }
   return '';
 }
 
