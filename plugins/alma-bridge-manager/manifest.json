@@ -1,0 +1,138 @@
+{
+  "id": "alma-bridge-manager",
+  "name": "Bridge Manager · 桥管理",
+  "version": "1.0.0",
+  "description": "Universal MD/UI ACP bridge manager for Alma: discover or install bridges, sync them into Alma, and verify agents (handshake, model fetch, real prompt test).",
+  "author": {
+    "name": "cuddlesgiggles"
+  },
+  "main": "main.mjs",
+  "icon": "icon.svg",
+  "license": "MIT",
+  "homepage": "https://github.com/cuddlesgiggles/alma-bridge-manager",
+  "repository": "https://github.com/cuddlesgiggles/alma-bridge-manager",
+  "keywords": [
+    "alma",
+    "acp",
+    "bridge",
+    "md-bridge",
+    "ui-bridge",
+    "provider",
+    "agent"
+  ],
+  "engines": {
+    "alma": ">=0.4.2985"
+  },
+  "type": [
+    "ui",
+    "tool",
+    "integration",
+    "composite"
+  ],
+  "permissions": [
+    "notifications",
+    "tools:register",
+    "filesystem:read",
+    "filesystem:write",
+    "network:fetch",
+    "providers:manage",
+    "settings:read",
+    "settings:write"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "tools": [
+      {
+        "id": "alma-bridge-manager.status",
+        "name": "Bridge Status",
+        "description": "List managed MD/UI bridges, installed providers, model counts and last verification results."
+      },
+      {
+        "id": "alma-bridge-manager.sync",
+        "name": "Sync Bridges",
+        "description": "Idempotently import/update ACP bridge providers into Alma from the local bridge pack."
+      },
+      {
+        "id": "alma-bridge-manager.verify",
+        "name": "Verify Agents",
+        "description": "Verify one or all bridged providers (ACP handshake + model fetch, optional real prompt test)."
+      }
+    ],
+    "commands": [
+      {
+        "id": "alma-bridge-manager.openPanel",
+        "title": "打开桥管理面板",
+        "category": "Bridge Manager"
+      },
+      {
+        "id": "alma-bridge-manager.sync",
+        "title": "同步桥到 Alma",
+        "category": "Bridge Manager"
+      },
+      {
+        "id": "alma-bridge-manager.verifyAll",
+        "title": "验证全部桥（模型列表）",
+        "category": "Bridge Manager"
+      },
+      {
+        "id": "alma-bridge-manager.verifyAllDeep",
+        "title": "深度测试全部桥（真实对话）",
+        "category": "Bridge Manager"
+      },
+      {
+        "id": "alma-bridge-manager.installBridges",
+        "title": "安装内置桥文件到桥目录",
+        "category": "Bridge Manager"
+      },
+      {
+        "id": "alma-bridge-manager.deepTest",
+        "title": "深度测试一个 Agent",
+        "category": "Bridge Manager"
+      }
+    ],
+    "configuration": {
+      "title": "Bridge Manager",
+      "properties": {
+        "bridgeManager.packDir": {
+          "type": "string",
+          "default": "",
+          "description": "可选：桥目录。留空使用插件自带目录 ~/.alma-bridge-manager/pack（推荐，无需安装 T3Code）。只有想复用已有 T3Code 目录时才手动填写（如 E:/T3Code）。"
+        },
+        "bridgeManager.apiBase": {
+          "type": "string",
+          "default": "http://127.0.0.1:23001",
+          "description": "Alma 本地 REST API 地址。"
+        },
+        "bridgeManager.nodePath": {
+          "type": "string",
+          "default": "",
+          "description": "运行 Node 桥所用的 node 可执行文件。留空自动探测（桥目录 runtime/node.exe、PATH）。"
+        },
+        "bridgeManager.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "运行 Python UI 桥（phanthy）所用的 python。留空自动探测。"
+        },
+        "bridgeManager.skipIds": {
+          "type": "string",
+          "default": "team,grok,traecn",
+          "description": "同步时跳过的服务商 id，逗号分隔。"
+        },
+        "bridgeManager.prompt": {
+          "type": "string",
+          "default": "只回复 OK",
+          "description": "深度测试发送的测试提示词。"
+        },
+        "bridgeManager.deepTimeoutMs": {
+          "type": "number",
+          "default": 90000,
+          "description": "单次深度测试超时时间（毫秒）。",
+          "minimum": 5000,
+          "maximum": 600000
+        }
+      }
+    }
+  }
+}
