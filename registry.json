@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2027-01-02T06:00:37Z",
+    "lastUpdated": "2027-01-02T13:00:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -158,7 +158,7 @@
         {
             "id": "alma-bridge-manager",
             "name": "Bridge Manager · 桥管理",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "Manage ACP bridges for locally installed agents: install bundled launchers into a self-contained pack, sync them as Alma providers, and verify each agent (handshake, model list, real prompt).",
             "author": {
                 "name": "cuddlesgiggles",

@@ -105,6 +105,32 @@ export function installBundled({ pluginRoot, packRoot, home, apps = {}, overwrit
       errors.push({ dest: destRel, error: err && err.message ? err.message : String(err) });
     }
   }
+
+  // Companion modules some bridges import (e.g. bridges/plugins/zhipu-md-reader.mjs).
+  const pluginsSrc = path.join(pluginRoot, 'bridges', 'plugins');
+  if (fs.existsSync(pluginsSrc)) {
+    for (const entry of fs.readdirSync(pluginsSrc, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const destRel = `bridges/plugins/${entry.name}`;
+      const dest = joinPath(packRoot, destRel);
+      try {
+        const existsAlready = fs.existsSync(dest);
+        if (existsAlready && !overwrite) {
+          files.push({ dest: destRel, source: `bridges/plugins/${entry.name}`, status: 'exists' });
+          skipped++;
+          continue;
+        }
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const raw = fs.readFileSync(path.join(pluginsSrc, entry.name), 'utf8');
+        const { text } = rewriteText(raw, rules);
+        fs.writeFileSync(dest, text, 'utf8');
+        files.push({ dest: destRel, source: `bridges/plugins/${entry.name}`, status: existsAlready ? 'updated' : 'copied' });
+        copied++;
+      } catch (err) {
+        errors.push({ dest: destRel, error: err && err.message ? err.message : String(err) });
+      }
+    }
+  }
   return { targetRoot: normalizePath(packRoot), copied, skipped, files, errors };
 }
 

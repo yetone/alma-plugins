@@ -8,8 +8,28 @@
 // 如需恢复第三方模型（例如中转站恢复后），设 DEVECO_KEEP_RELAY_ENV=1 即可保留原环境变量。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const DEVECO_EXE = process.env.DEVECO_ACP_EXE || 'C:/Users/ZhuanZ1/.workbuddy-ai/binaries/node/versions/22.23.4-6/deveco';
+// Resolve the deveco binary shipped by WorkBuddy-AI: pick the highest installed
+// version dir instead of hard-coding one (machines differ).
+function resolveDevecoExe() {
+  if (process.env.DEVECO_ACP_EXE) return process.env.DEVECO_ACP_EXE;
+  const versionsDir = path.join(os.homedir(), '.workbuddy-ai', 'binaries', 'node', 'versions');
+  try {
+    const cands = fs.readdirSync(versionsDir)
+      .map((d) => path.join(versionsDir, d, 'deveco'))
+      .filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+    if (cands.length) {
+      const verOf = (p) => path.basename(path.dirname(p));
+      cands.sort((a, b) => verOf(b).localeCompare(verOf(a), undefined, { numeric: true }));
+      return cands[0];
+    }
+  } catch { /* fall through */ }
+  return '';
+}
+
+const DEVECO_EXE = resolveDevecoExe() || 'C:/Users/ZhuanZ1/.workbuddy-ai/binaries/node/versions/22.23.4-6/deveco';
 const LOG_FILE = process.env.DEVECO_ACP_LAUNCHER_LOG || 'E:/T3Code/home/userdata/logs/deveco-acp-launcher.log';
 const RELAY_ENV_KEYS = ['DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_BASE_URL'];
 

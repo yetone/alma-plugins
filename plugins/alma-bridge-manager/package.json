@@ -1,6 +1,6 @@
 {
   "name": "alma-bridge-manager",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Universal MD/UI ACP bridge manager and agent verifier plugin for Alma",
   "type": "module",
   "main": "main.mjs",
