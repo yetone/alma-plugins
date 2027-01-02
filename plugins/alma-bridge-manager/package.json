@@ -1,0 +1,39 @@
+{
+  "name": "alma-bridge-manager",
+  "version": "1.0.2",
+  "description": "Universal MD/UI ACP bridge manager and agent verifier plugin for Alma",
+  "type": "module",
+  "main": "main.mjs",
+  "license": "MIT",
+  "homepage": "https://github.com/cuddlesgiggles/alma-bridge-manager",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cuddlesgiggles/alma-bridge-manager.git"
+  },
+  "author": "cuddlesgiggles",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node test/selftest.mjs",
+    "check": "node --check main.mjs && node --check lib/alma-api.mjs && node --check lib/catalog.mjs && node --check lib/discover.mjs && node --check lib/installer.mjs && node --check lib/sync.mjs && node --check lib/ui-page.mjs && node --check lib/verifier.mjs"
+  },
+  "files": [
+    "manifest.json",
+    "main.mjs",
+    "icon.svg",
+    "lib",
+    "bridges",
+    "scripts"
+  ],
+  "keywords": [
+    "alma",
+    "alma-plugin",
+    "acp",
+    "bridge",
+    "md-bridge",
+    "ui-bridge",
+    "provider",
+    "agent"
+  ]
+}

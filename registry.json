@@ -1,7 +1,7 @@
 {
     "$schema": "./registry.schema.json",
     "version": "1.0.0",
-    "lastUpdated": "2026-11-10T14:28:05Z",
+    "lastUpdated": "2027-01-02T13:45:00Z",
     "plugins": [
         {
             "id": "hello-world",
@@ -151,6 +151,24 @@
             "tags": ["memory", "knowledge", "recall", "graph", "local-first"],
             "repository": "https://github.com/yetone/alma-plugins",
             "path": "plugins/nowledge-mem",
+            "downloads": 0,
+            "rating": 0,
+            "featured": false
+        },
+        {
+            "id": "alma-bridge-manager",
+            "name": "Bridge Manager · 桥管理",
+            "version": "1.0.2",
+            "description": "Manage ACP bridges for locally installed agents: install bundled launchers into a self-contained pack, sync them as Alma providers, and verify each agent (handshake, model list, real prompt).",
+            "author": {
+                "name": "cuddlesgiggles",
+                "url": "https://github.com/cuddlesgiggles"
+            },
+            "homepage": "https://github.com/cuddlesgiggles/alma-bridge-manager",
+            "type": ["ui", "tool", "integration", "composite"],
+            "tags": ["acp", "bridge", "provider", "agent", "verifier", "status-bar"],
+            "repository": "https://github.com/yetone/alma-plugins",
+            "path": "plugins/alma-bridge-manager",
             "downloads": 0,
             "rating": 0,
             "featured": false
